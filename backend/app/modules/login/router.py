@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Cookie, Header, HTTPException, Response, status
 
+from app.core.config import get_settings
 from app.modules.login.schemas import (
     AryveCredentialsRequest,
     LoginCredentialsRequest,
@@ -27,12 +28,14 @@ async def login(body: LoginCredentialsRequest, response: Response) -> SessionRes
     user = await authenticate_user(body.username, body.password)
     ttl = REMEMBER_TTL_SECONDS if body.remember_me else SESSION_TTL_SECONDS
     token = create_session_token(user["uid"], user["nombre"], user["rol"], ttl_seconds=ttl)
+    is_prod = get_settings().env == "production"
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
         max_age=ttl,
         httponly=True,
-        samesite="lax",
+        samesite="none" if is_prod else "lax",
+        secure=is_prod,
         path="/",
     )
     return SessionResponse(
@@ -51,12 +54,14 @@ async def register(body: RegisterCredentialsRequest, response: Response) -> Sess
     user = await register_user_in_firestore(body.username, body.nombre, body.password)
     ttl = REMEMBER_TTL_SECONDS if body.remember_me else SESSION_TTL_SECONDS
     token = create_session_token(user["uid"], user["nombre"], user["rol"], ttl_seconds=ttl)
+    is_prod = get_settings().env == "production"
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
         max_age=ttl,
         httponly=True,
-        samesite="lax",
+        samesite="none" if is_prod else "lax",
+        secure=is_prod,
         path="/",
     )
     return SessionResponse(
