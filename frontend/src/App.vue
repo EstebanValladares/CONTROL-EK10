@@ -54,9 +54,11 @@ async function handleSaveAryveCreds() {
   }
 }
 
+const API_BASE = import.meta.env.VITE_API_URL ?? '/api/v1'
+
 async function checkHealthQuota() {
   try {
-    const res = await fetch('/api/v1/health')
+    const res = await fetch(`${API_BASE}/health`)
     if (res.ok) {
       const data = await res.json()
       firestoreQuotaExceeded.value = Boolean(data.firestore_quota_exceeded)
