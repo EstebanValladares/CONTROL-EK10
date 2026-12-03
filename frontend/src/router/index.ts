@@ -1,0 +1,71 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { loginRoutes } from '@/modules/login/routes'
+import { useAuthStore } from '@/modules/login/store'
+import { usuariosRoutes } from '@/modules/usuarios/routes'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    ...loginRoutes,
+    ...usuariosRoutes,
+    {
+      path: '/',
+      redirect: { name: 'usuarios' },
+    },
+    {
+      path: '/proyectos',
+      name: 'proyectos',
+      meta: { title: 'Proyectos', folder: 'proyectos' },
+      component: () => import('@/views/ModulePlaceholderView.vue'),
+    },
+    {
+      path: '/proveedores',
+      name: 'proveedores',
+      meta: { title: 'Proveedores', folder: 'proveedores' },
+      component: () => import('@/views/ModulePlaceholderView.vue'),
+    },
+    {
+      path: '/obras',
+      name: 'obras',
+      meta: { title: 'Obras', folder: 'obras' },
+      component: () => import('@/views/ModulePlaceholderView.vue'),
+    },
+    {
+      path: '/ek9-ek10',
+      name: 'ek9_ek10',
+      meta: { title: 'EK9 - EK10', folder: 'ek9_ek10' },
+      component: () => import('@/views/ModulePlaceholderView.vue'),
+    },
+    {
+      path: '/orden-compra',
+      name: 'orden_compra',
+      meta: { title: 'Órdenes de Compra', folder: 'orden_compra' },
+      component: () => import('@/views/ModulePlaceholderView.vue'),
+    },
+    {
+      path: '/dashboard',
+      name: 'dashboard',
+      component: () => import('@/views/DashboardView.vue'),
+    },
+  ],
+})
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  await auth.restoreSession()
+
+  if (to.meta.public) {
+    if (to.name === 'login' && auth.isAuthenticated) {
+      return { name: 'usuarios' }
+    }
+    return true
+  }
+
+  if (!auth.isAuthenticated) {
+    return { name: 'login' }
+  }
+
+  return true
+})
+
+export default router

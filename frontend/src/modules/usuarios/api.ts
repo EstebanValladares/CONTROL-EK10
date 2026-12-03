@@ -1,0 +1,218 @@
+const API_BASE = import.meta.env.VITE_API_URL ?? '/api/v1'
+
+export interface Posicion {
+  clave: string
+  nombre: string
+  padre: string
+  estatus: string
+  area: string
+}
+
+export interface PosicionesResponse {
+  posiciones: Posicion[]
+  ultima_clave: string
+  siguiente_clave: string
+}
+
+export interface Usuario {
+  id: string
+  id_aryve: string
+  clave: string
+  nombres: string
+  apellidos: string
+  correo_clave: string
+  posicion: string
+  posicion_clave: string
+  area: string
+  telefono: string
+  vigencia_fin: string
+  entorno: string
+  activo: boolean
+  actualizado_en: string
+}
+
+export interface UsuarioCreatePayload {
+  nombres: string
+  apellidos: string
+  correo_clave: string
+  posicion: string
+  guardar_produccion: boolean
+}
+
+export interface PosicionCreatePayload {
+  clave: string
+  nombre: string
+  categoria?: string
+  padre: string
+  estatus: string
+  solo_local: boolean
+}
+
+export interface SyncAryveResult {
+  ok: boolean
+  total_sincronizados: number
+  actualizado_en: string
+}
+
+export interface CrearAryveProgress {
+  job_id: string
+  status: 'queued' | 'running' | 'done' | 'error'
+  progress: number
+  message: string
+  result?: Record<string, unknown> | null
+  error?: string | null
+}
+
+export async function createPosicionAryve(
+  payload: PosicionCreatePayload,
+): Promise<{ job_id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/usuarios/posiciones/crear-aryve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Error iniciando Playwright (${res.status})`)
+  }
+  return (await res.json()) as { job_id: string; status: string }
+}
+
+export function subscribeCrearPosicionAryve(
+  jobId: string,
+  onUpdate: (data: CrearAryveProgress) => void,
+  onError?: () => void,
+): EventSource {
+  const source = new EventSource(`${API_BASE}/usuarios/posiciones/crear-aryve/${jobId}/stream`)
+  source.onmessage = (event) => {
+    const parsed = JSON.parse(event.data) as CrearAryveProgress
+    onUpdate(parsed)
+    if (parsed.status === 'done' || parsed.status === 'error') {
+      source.close()
+    }
+  }
+  source.onerror = () => {
+    onError?.()
+    source.close()
+  }
+  return source
+}
+
+export async function createUsuarioAryve(
+  payload: UsuarioCreatePayload,
+): Promise<{ job_id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/usuarios/crear-aryve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Error iniciando Playwright (${res.status})`)
+  }
+  return (await res.json()) as { job_id: string; status: string }
+}
+
+export function subscribeCrearAryve(
+  jobId: string,
+  onUpdate: (data: CrearAryveProgress) => void,
+  onError?: () => void,
+): EventSource {
+  const source = new EventSource(`${API_BASE}/usuarios/crear-aryve/${jobId}/stream`)
+  source.onmessage = (event) => {
+    const parsed = JSON.parse(event.data) as CrearAryveProgress
+    onUpdate(parsed)
+    if (parsed.status === 'done' || parsed.status === 'error') {
+      source.close()
+    }
+  }
+  source.onerror = () => {
+    onError?.()
+    source.close()
+  }
+  return source
+}
+
+export async function fetchPosiciones(forzar = false): Promise<PosicionesResponse> {
+  const res = await fetch(`${API_BASE}/usuarios/posiciones?forzar=${forzar}`, {
+    credentials: 'include',
+  })
+  if (!res.ok) throw new Error(`Error cargando posiciones (${res.status})`)
+  return (await res.json()) as PosicionesResponse
+}
+
+export async function recalcularPosiciones(): Promise<PosicionesResponse> {
+  const res = await fetch(`${API_BASE}/usuarios/posiciones/recalcular`, {
+    method: 'POST',
+    credentials: 'include',
+  })
+  if (!res.ok) throw new Error(`Error recalculando posiciones (${res.status})`)
+  return (await res.json()) as PosicionesResponse
+}
+
+export async function createPosicion(payload: PosicionCreatePayload): Promise<Posicion> {
+  const res = await fetch(`${API_BASE}/usuarios/posiciones`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Error creando posición (${res.status})`)
+  }
+  return (await res.json()) as Posicion
+}
+
+export async function fetchUsuarios(): Promise<Usuario[]> {
+  const res = await fetch(`${API_BASE}/usuarios`, {
+    credentials: 'include',
+  })
+  if (!res.ok) throw new Error(`Error cargando usuarios (${res.status})`)
+  return (await res.json()) as Usuario[]
+}
+
+export async function createUsuario(payload: UsuarioCreatePayload): Promise<Usuario> {
+  const res = await fetch(`${API_BASE}/usuarios`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Error creando usuario (${res.status})`)
+  }
+  return (await res.json()) as Usuario
+}
+
+export async function updateUsuario(
+  uid: string,
+  payload: Partial<UsuarioCreatePayload>,
+): Promise<Usuario> {
+  const res = await fetch(`${API_BASE}/usuarios/${encodeURIComponent(uid)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Error actualizando usuario (${res.status})`)
+  }
+  return (await res.json()) as Usuario
+}
+
+export async function syncUsuariosAryve(): Promise<SyncAryveResult> {
+  const res = await fetch(`${API_BASE}/usuarios/sincronizar-aryve`, {
+    method: 'POST',
+    credentials: 'include',
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Error sincronizando con Aryve (${res.status})`)
+  }
+  return (await res.json()) as SyncAryveResult
+}

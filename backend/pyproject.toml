@@ -1,0 +1,30 @@
+[project]
+name = "ek10-backend"
+version = "0.1.0"
+description = "Backend FastAPI + ARQ + Polars + rustworkx para EK10"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic-settings>=2.6.0",
+    "arq>=0.26.1",
+    "redis>=5.2.0",
+    "httpx>=0.27.2",
+    "tenacity>=9.0.0",
+    "polars>=1.12.0",
+    "fastexcel>=0.12.0",
+    "xlsxwriter>=3.2.0",
+    "openpyxl>=3.1.5",
+    "rustworkx>=0.15.1",
+    "xxhash>=3.5.0",
+    "pyodbc>=5.2.0",
+    "firebase-admin>=6.6.0",
+    "playwright>=1.50.0",
+    "google-api-python-client>=2.150.0",
+    "google-auth-oauthlib>=1.2.1",
+    "google-auth-httplib2>=0.2.0",
+]
+
+[tool.uvicorn]
+host = "127.0.0.1"
+port = 8000

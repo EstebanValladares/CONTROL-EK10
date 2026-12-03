@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.env
+*.egg-info/
+*.db
+backend/data/
+
+# Credenciales y secretos (NUNCA subir a Git)
+firebase_credentials.json
+google_oauth_client.json
+google_token.json
+.auth_secret
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+.DS_Store
+
+# Lanzador solo para desarrollo local en Windows
+iniciar_local.bat

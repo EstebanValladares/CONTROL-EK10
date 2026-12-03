@@ -1,0 +1,19 @@
+[Unit]
+Description=EK10 ARQ Background Worker
+After=network.target redis-server.service
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/ek10/backend
+EnvironmentFile=/opt/ek10/backend/.env
+ExecStart=/opt/ek10/backend/.venv/bin/arq app.workers.arq_worker.WorkerSettings
+Restart=always
+RestartSec=5
+
+# Protección de memoria para e2-micro (1 GB RAM + 2 GB swap)
+MemoryHigh=650M
+MemoryMax=850M
+
+[Install]
+WantedBy=multi-user.target

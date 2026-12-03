@@ -1,0 +1,15 @@
+[Unit]
+Description=EK10 FastAPI Server
+After=network.target redis-server.service
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/ek10/backend
+EnvironmentFile=/opt/ek10/backend/.env
+ExecStart=/opt/ek10/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
