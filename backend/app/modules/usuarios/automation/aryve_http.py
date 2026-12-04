@@ -273,11 +273,25 @@ async def _crear_posicion_en_sesion(
 
 
 def _seleccionar_posicion_disponible_lista(
-    posiciones: list[dict[str, Any]], puesto_nom: str
+    posiciones: list[dict[str, Any]],
+    puesto_nom: str,
+    clave_preferida: str = "",
+    id_preferido: str = "",
 ) -> dict[str, Any] | None:
     target = _norm(puesto_nom)
-    if not target or not posiciones:
+    cve_pref = _norm(clave_preferida)
+    id_pref = str(id_preferido or "").strip()
+    if (not target and not cve_pref and not id_pref) or not posiciones:
         return None
+
+    if id_pref.isdigit():
+        for p in posiciones:
+            if str(p.get("ID") or "") == id_pref:
+                return p
+    if cve_pref:
+        for p in posiciones:
+            if _norm(p.get("Clave") or "") == cve_pref:
+                return p
 
     candidatos: list[tuple[int, int, dict[str, Any]]] = []
     for p in posiciones:
@@ -415,7 +429,10 @@ async def _crear_usuario_en_sesion(
     )
 
     pos_obj = _seleccionar_posicion_disponible_lista(
-        posiciones if isinstance(posiciones, list) else [], puesto_nom
+        posiciones if isinstance(posiciones, list) else [],
+        puesto_nom,
+        clave_preferida=str(datos.get("posicion_clave") or ""),
+        id_preferido=str(datos.get("posicion_id") or ""),
     )
     area_obj = _match_item(areas if isinstance(areas, list) else [], area_org) if area_org else None
     tz_obj = _match_item(timezones if isinstance(timezones, list) else [], tz_nom) or _match_item(
@@ -567,7 +584,15 @@ async def ejecutar_alta_completa_http(
 
         puesto_nom = str(usr_datos.get("posicion") or pos_datos.get("nombre") or "").strip().upper()
         usr_res = await _crear_usuario_en_sesion(
-            api, {**usr_datos, "posicion": puesto_nom}, puesto_cfg, on_progress
+            api,
+            {
+                **usr_datos,
+                "posicion": puesto_nom,
+                "posicion_clave": str(pos_res.get("clave") or pos_datos.get("clave") or ""),
+                "posicion_id": str(pos_res.get("id_posicion") or ""),
+            },
+            puesto_cfg,
+            on_progress,
         )
         return {"posicion": pos_res, "usuario": usr_res}
 
