@@ -60,11 +60,11 @@ async def ejecutar_alta_posicion_playwright(
                 await iniciar_sesion_aryve(page, aryve_user, aryve_pass)
 
                 await on_progress(45, "Abriendo formulario de nueva posición...")
-                await page.goto(ARYVE_POSICIONES_NUEVO_URL, wait_until="domcontentloaded", timeout=45_000)
+                await page.goto(ARYVE_POSICIONES_NUEVO_URL, wait_until="domcontentloaded", timeout=60_000)
                 await asyncio.sleep(1.5)
 
                 if "id?nuevo" not in page.url:
-                    await page.goto(ARYVE_POSICIONES_URL, wait_until="domcontentloaded", timeout=40_000)
+                    await page.goto(ARYVE_POSICIONES_URL, wait_until="domcontentloaded", timeout=60_000)
                     await asyncio.sleep(1.0)
                     btn_nuevo = page.locator(f"xpath={SELECTORES_POSICION['btn_nueva_posicion']}").first
                     if await btn_nuevo.count() > 0:
@@ -73,7 +73,7 @@ async def ejecutar_alta_posicion_playwright(
 
                 await on_progress(60, f"Llenando {clave} - {nombre}...")
                 inp_clave = page.locator(f"#{SELECTORES_POSICION['clave']}")
-                await inp_clave.wait_for(state="visible", timeout=12_000)
+                await inp_clave.wait_for(state="visible", timeout=60_000)
                 await inp_clave.fill(clave)
                 await page.keyboard.press("Tab")
 

@@ -178,8 +178,8 @@ async def ejecutar_alta_usuario_playwright(
                 await iniciar_sesion_aryve(page, aryve_user, aryve_pass)
 
                 await on_progress(38, "Abriendo formulario de nuevo usuario...")
-                await page.goto(ARYVE_NUEVO_USUARIO_URL, wait_until="domcontentloaded", timeout=45_000)
-                await page.locator(f"#{SELECTORES['nombre']}").wait_for(state="visible", timeout=25_000)
+                await page.goto(ARYVE_NUEVO_USUARIO_URL, wait_until="domcontentloaded", timeout=60_000)
+                await page.locator(f"#{SELECTORES['nombre']}").wait_for(state="visible", timeout=60_000)
 
                 if _es_puesto_comisionable_ventas(puesto_nom):
                     await on_progress(45, "Configurando agente comisionable...")
