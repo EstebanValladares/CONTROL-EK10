@@ -1,9 +1,37 @@
 """Helpers asíncronos de Playwright para interactuar con Aryve (Select2, Paneles y DevExtreme)."""
 import asyncio
 import re
+import unicodedata
 from playwright.async_api import Page
 
 from app.modules.usuarios.automation.selectores import ARYVE_BASE_URL, SELECTORES
+
+
+def _norm_texto(val: str) -> str:
+    """Normaliza espacios (incluyendo NBSP \\xa0) y convierte a mayúsculas."""
+    return re.sub(r"\s+", " ", str(val or "")).strip().upper()
+
+
+def _norm_sin_acentos(val: str) -> str:
+    """Normaliza espacios, elimina acentos y convierte a mayúsculas."""
+    limpio = "".join(
+        c for c in unicodedata.normalize("NFKD", str(val or "")) if not unicodedata.combining(c)
+    )
+    return re.sub(r"\s+", " ", limpio).strip().upper()
+
+
+async def _cerrar_select2_abiertos(page: Page) -> None:
+    """Cierra cualquier Select2 abierto vía jQuery sin usar Escape (Escape cancela Edición en Aryve)."""
+    try:
+        await page.evaluate(
+            """() => {
+                if (window.jQuery) {
+                    try { window.jQuery('.select2-hidden-accessible').select2('close'); } catch (e) {}
+                }
+            }"""
+        )
+    except Exception:
+        pass
 
 
 async def iniciar_sesion_aryve(page: Page, usuario: str, password: str) -> None:
@@ -18,7 +46,13 @@ async def iniciar_sesion_aryve(page: Page, usuario: str, password: str) -> None:
         await user_inp.wait_for(state="hidden", timeout=35_000)
     except Exception:
         pass
-    await asyncio.sleep(2.0)
+    try:
+        await page.locator("button.ek-bg-disparador, .page-header").first.wait_for(
+            state="visible", timeout=20_000
+        )
+    except Exception:
+        pass
+    await asyncio.sleep(1.5)
 
 
 async def seleccionar_opcion_select2(
@@ -33,53 +67,63 @@ async def seleccionar_opcion_select2(
 
     # 1. Vía principal UI: abrir Select2, buscar y hacer clic real en <li class="select2-results__option">
     try:
-        container = page.locator(f"#{container_id}")
-        await container.scroll_into_view_if_needed(timeout=4_000)
+        container = page.locator(f"#{container_id}").first
+        await container.wait_for(state="visible", timeout=6_000)
+        await container.evaluate("el => el.scrollIntoView({block: 'center'})")
         await container.click(timeout=4_000)
-        await asyncio.sleep(0.35)
+        for _ in range(15):
+            if await page.locator("span.select2-container--open").count() > 0:
+                break
+            await asyncio.sleep(0.2)
 
         search = page.locator(
             "xpath=//span[contains(@class,'select2-container--open')]//input[contains(@class,'select2-search__field')]"
         ).first
         if await search.count() > 0 and await search.is_visible():
             await search.fill(texto, timeout=3_000)
-            await asyncio.sleep(0.55)
+            await asyncio.sleep(0.6)
 
         opciones = page.locator(
-            "xpath=//ul[contains(@class,'select2-results__options')]/li[contains(@class,'select2-results__option') and not(contains(@class,'loading')) and not(contains(@class,'select2-results__message'))]"
+            "xpath=//li[contains(@class,'select2-results__option') and not(@role='group') and not(contains(@class,'loading')) and not(contains(@class,'select2-results__message'))]"
         )
+        for _ in range(10):
+            if await opciones.count() > 0:
+                break
+            await asyncio.sleep(0.2)
         texts = await opciones.all_inner_texts()
-        target_up = texto.upper()
+        target_up = _norm_texto(texto)
+        target_na = _norm_sin_acentos(texto)
         best_idx = -1
 
         for idx, raw_t in enumerate(texts):
-            t = raw_t.strip().upper()
+            t = _norm_texto(raw_t)
             if not t or "SELECCIONE" in t or "NO SE ENCONTRARON" in t or "BUSCANDO" in t:
                 continue
-            if t == target_up:
+            if t == target_up or _norm_sin_acentos(raw_t) == target_na:
                 best_idx = idx
                 break
         if best_idx == -1:
             for idx, raw_t in enumerate(texts):
-                t = raw_t.strip().upper()
+                t = _norm_texto(raw_t)
+                t_na = _norm_sin_acentos(raw_t)
                 if not t or "SELECCIONE" in t or "NO SE ENCONTRARON" in t or "BUSCANDO" in t:
                     continue
-                if target_up in t or t in target_up:
+                if target_up in t or t in target_up or (target_na and (target_na in t_na or t_na in target_na)):
                     best_idx = idx
                     break
 
         if best_idx >= 0:
-            await opciones.nth(best_idx).click(timeout=3_000)
+            try:
+                await opciones.nth(best_idx).click(timeout=3_000)
+            except Exception:
+                await opciones.nth(best_idx).evaluate("el => el.click()")
             await asyncio.sleep(0.3)
             return True
 
-        await page.keyboard.press("Escape")
+        await _cerrar_select2_abiertos(page)
         await asyncio.sleep(0.15)
     except Exception:
-        try:
-            await page.keyboard.press("Escape")
-        except Exception:
-            pass
+        await _cerrar_select2_abiertos(page)
 
     # 2. Fallback JS si el contenedor UI no abrió opciones
     select_id = container_id.replace("select2-", "").replace("-container", "")
@@ -149,12 +193,9 @@ async def seleccionar_primera_opcion_select2(page: Page, container_id: str) -> b
                 await opts.nth(i).click(timeout=3_000)
                 await asyncio.sleep(0.3)
                 return True
-        await page.keyboard.press("Escape")
+        await _cerrar_select2_abiertos(page)
     except Exception:
-        try:
-            await page.keyboard.press("Escape")
-        except Exception:
-            pass
+        await _cerrar_select2_abiertos(page)
     return False
 
 
@@ -210,7 +251,7 @@ async def seleccionar_posicion_disponible(
                         break
 
         if not candidatos:
-            await page.keyboard.press("Escape")
+            await _cerrar_select2_abiertos(page)
             return False
 
         def _score(item: tuple[int, str]) -> tuple[int, int]:
@@ -225,7 +266,7 @@ async def seleccionar_posicion_disponible(
         await asyncio.sleep(0.2)
         return True
     except Exception:
-        await page.keyboard.press("Escape")
+        await _cerrar_select2_abiertos(page)
         return False
 
 
@@ -246,15 +287,23 @@ async def abrir_panel(page: Page, nombre_seccion: str) -> bool:
             "xpath=.//div[contains(@class,'actions') or contains(@class,'tools')]//button[@title='Agregar' or contains(@class,'btn-ico-ek') or .//i[contains(@class,'plus')]]"
         ).first
         await btn_agregar.scroll_into_view_if_needed(timeout=4_000)
-        await btn_agregar.click(timeout=10_000)
-        await asyncio.sleep(0.4)
+        try:
+            await btn_agregar.click(timeout=6_000)
+        except Exception:
+            await btn_agregar.evaluate("el => el.click()")
+        for _ in range(30):
+            await asyncio.sleep(0.15)
+            clases_act = await _panel_locator(page, nombre_seccion).get_attribute("class") or ""
+            if "panel-edit" in clases_act:
+                await asyncio.sleep(0.2)
+                return True
         return True
     except Exception:
         return False
 
 
 async def cancelar_y_cerrar_panel(page: Page, nombre_seccion: str) -> None:
-    await page.keyboard.press("Escape")
+    await _cerrar_select2_abiertos(page)
     panel = _panel_locator(page, nombre_seccion)
     try:
         clases = await panel.get_attribute("class", timeout=2_000) or ""
@@ -262,25 +311,42 @@ async def cancelar_y_cerrar_panel(page: Page, nombre_seccion: str) -> None:
             btn = panel.locator(
                 "xpath=.//button[contains(@title,'Regresar') or contains(@title,'Cancelar')]"
             ).first
-            await btn.click(timeout=2_000)
+            try:
+                await btn.click(timeout=2_000)
+            except Exception:
+                await btn.evaluate("el => el.click()")
+            await asyncio.sleep(0.25)
     except Exception:
         pass
 
 
 async def guardar_y_cerrar_panel(page: Page, nombre_seccion: str, btn_id: str) -> bool:
-    await page.keyboard.press("Escape")
+    await _cerrar_select2_abiertos(page)
+
     try:
-        if btn_id and await page.locator(f"#{btn_id}").is_visible(timeout=1_500):
-            await page.click(f"#{btn_id}")
-        else:
+        clicked = False
+        if btn_id:
+            btn_loc = page.locator(f"#{btn_id}").first
+            if await btn_loc.count() > 0:
+                try:
+                    await btn_loc.evaluate("el => el.scrollIntoView({block: 'center'})")
+                    await btn_loc.click(timeout=2_500)
+                except Exception:
+                    await btn_loc.evaluate("el => el.click()")
+                clicked = True
+
+        if not clicked:
             panel = _panel_locator(page, nombre_seccion)
             btn = panel.locator(
-                "xpath=.//button[contains(@id,'saveButtonKey') or .//i[contains(@class,'check')]]"
+                "xpath=.//button[contains(@id,'saveButtonKey') or contains(@title,'Guardar') or .//i[contains(@class,'check')]]"
             ).first
-            await btn.click(timeout=3_000)
+            try:
+                await btn.click(timeout=2_500)
+            except Exception:
+                await btn.evaluate("el => el.click()")
 
-        for _ in range(30):
-            await asyncio.sleep(0.1)
+        for _ in range(40):
+            await asyncio.sleep(0.15)
             clases = await _panel_locator(page, nombre_seccion).get_attribute("class") or ""
             if "panel-view" in clases and "panel-edit" not in clases:
                 return True
@@ -291,38 +357,111 @@ async def guardar_y_cerrar_panel(page: Page, nombre_seccion: str, btn_id: str) -
     return False
 
 
-async def buscar_y_marcar_clasificador_hijo(page: Page, clave_hijo: str) -> bool:
-    clave = str(clave_hijo or "").strip()
-    if not clave:
-        return True
+async def leer_contador_panel(page: Page, nombre_seccion: str) -> int:
+    """Lee el contador numérico del encabezado del panel (ej. 'CLASIFICADORES 36' -> 36)."""
     try:
-        inp = page.locator("xpath=(//input[@aria-label='Buscar en la tabla de datos'])[last()]")
-        if await inp.is_visible(timeout=2_500):
-            await inp.fill(clave)
-            await asyncio.sleep(0.35)
-
-        fila = page.locator(
-            f"xpath=//tr[contains(@class,'dx-row') and not(contains(@class,'dx-header-row')) and .//td[contains(translate(normalize-space(),'abcdefghijklmnopqrstuvwxyz','ABCDEFGHIJKLMNOPQRSTUVWXYZ'),'{clave.upper()}')]]"
-        ).first
-        icono = fila.locator("xpath=.//i[contains(@class,'fa-square') or contains(@class,'fa-check')]").first
-        cls = await icono.get_attribute("class", timeout=3_000) or ""
-        if "fa-check" in cls and "fa-square-o" not in cls:
-            return True
-        await icono.click(timeout=3_000)
-        await asyncio.sleep(0.2)
-        return True
+        panel = _panel_locator(page, nombre_seccion)
+        if await panel.count() == 0:
+            return 0
+        txt = await panel.locator(".panel-heading").first.inner_text(timeout=3_000)
+        m = re.search(r"(\d+)", txt or "")
+        return int(m.group(1)) if m else 0
     except Exception:
-        return False
+        return 0
+
+
+async def marcar_clasificadores_hijos_lote(page: Page, hijos: list[str]) -> int:
+    """
+    Marca en lote los clasificadores hijos dentro del panel CLASIFICADORES.
+    Nota: DevExtreme DataGrid con columnas fijas superpone dos tablas y deja oculto el <i>
+    en la tabla de datos; por eso se invoca ic.click() vía JS directo sobre la fila coincidente.
+    """
+    limpios = [_norm_texto(h) for h in hijos if _norm_texto(h)]
+    if not limpios:
+        return 0
+
+    panel = _panel_locator(page, "CLASIFICADORES")
+    # Esperar que carguen las filas del DataGrid tras elegir TipoClasificador
+    for _ in range(35):
+        if await panel.locator("tr.dx-data-row").count() > 0:
+            break
+        await asyncio.sleep(0.2)
+    await asyncio.sleep(0.25)
+
+    js_mark_batch = """(el, targets) => {
+        const norm = (s) => (s || '').replace(/\\s+/g, ' ').trim().toUpperCase();
+        const stripAcc = (s) => norm(s).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');
+        const rows = Array.from(el.querySelectorAll('tr.dx-data-row'));
+        const remaining = [];
+
+        for (const target of targets) {
+            const tNorm = norm(target);
+            const tStrip = stripAcc(target);
+            let matched = false;
+
+            for (const r of rows) {
+                const cells = Array.from(r.querySelectorAll('td')).map(c => norm(c.innerText));
+                const cellsStrip = cells.map(c => stripAcc(c));
+                if (cells.includes(tNorm) || (tStrip && cellsStrip.includes(tStrip))) {
+                    const ic = r.querySelector('i[onclick*="dgOnClickSelect"], i.fa-square, i.fa-check-square, i.fa-check');
+                    if (ic) {
+                        matched = true;
+                        const title = (ic.getAttribute('title') || '').trim();
+                        const cls = (ic.getAttribute('class') || '').trim();
+                        const yaMarcado = (title.includes('Seleccionado') && !title.includes('No Seleccionado')) ||
+                                          (cls.includes('fa-check') && !cls.includes('fa-square'));
+                        if (!yaMarcado) {
+                            ic.click();
+                        }
+                        break;
+                    }
+                }
+            }
+            if (!matched) {
+                remaining.push(target);
+            }
+        }
+        return remaining;
+    }"""
+
+    # 1. Pasada rápida en lote sobre las filas ya presentes en el DOM
+    faltantes: list[str] = await panel.evaluate(js_mark_batch, limpios)
+    marcados = len(limpios) - len(faltantes)
+
+    # 2. Para tablas paginadas (ej. DESARROLLOS), filtrar en el buscador de DevExtreme
+    if faltantes:
+        inp = panel.locator(
+            "input[aria-label='Buscar en la tabla de datos'], input.dx-texteditor-input"
+        ).first
+        if await inp.count() > 0 and await inp.is_visible():
+            for clave in faltantes:
+                try:
+                    await inp.fill(clave, timeout=3_000)
+                    await asyncio.sleep(0.75)
+                    rem_single: list[str] = await panel.evaluate(js_mark_batch, [clave])
+                    if not rem_single:
+                        marcados += 1
+                except Exception:
+                    continue
+
+    await asyncio.sleep(0.2)
+    return marcados
+
+
+async def buscar_y_marcar_clasificador_hijo(page: Page, clave_hijo: str) -> bool:
+    return (await marcar_clasificadores_hijos_lote(page, [clave_hijo])) > 0
 
 
 async def click_guardar_aryve(page: Page) -> None:
-    """Localiza y presiona el botón Guardar (Alt+G / icon-cloud-upload) en Aryve."""
+    """Localiza y presiona el botón global Guardar (Alt+G / btn-editing) de la barra superior de Aryve."""
     selectors = [
-        "button[aria-label*='Guardar']",
-        "button[data-tip*='Guardar']",
+        "button.btn-editing[aria-label*='Guardar']",
+        "button.btn-editing[data-tip*='Guardar']",
         "div.page-bar-button button:has(i.icon-cloud-upload)",
         "button:has(i.icon-cloud-upload)",
-        "button[title*='Guardar']",
+        "button[aria-label*='Guardar']:not([id*='saveButtonKey'])",
+        "button[data-tip*='Guardar']:not([id*='saveButtonKey'])",
+        "button[title*='Guardar']:not([id*='saveButtonKey'])",
     ]
     targets = [page, *page.frames]
     for scope in targets:

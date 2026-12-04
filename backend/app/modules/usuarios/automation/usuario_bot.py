@@ -14,11 +14,12 @@ from app.modules.usuarios.automation.selectores import (
 )
 from app.modules.usuarios.automation.ui_helpers import (
     abrir_panel,
-    buscar_y_marcar_clasificador_hijo,
     cancelar_y_cerrar_panel,
     click_guardar_aryve,
     guardar_y_cerrar_panel,
     iniciar_sesion_aryve,
+    leer_contador_panel,
+    marcar_clasificadores_hijos_lote,
     seleccionar_opcion_select2,
     seleccionar_posicion_disponible,
 )
@@ -35,20 +36,39 @@ def _es_puesto_comisionable_ventas(puesto_nombre: str) -> bool:
 
 
 def _extraer_padres_e_hijos(clasificadores: dict[str, Any]) -> list[tuple[str, list[str]]]:
-    """Desenrolla clasificadores anidados (abuelo -> padre -> hijos) en pares (padre, hijos)."""
-    pares: list[tuple[str, list[str]]] = []
-    for k, v in clasificadores.items():
-        if _es_clasificador_omitido(k):
-            continue
-        if isinstance(v, dict):
-            pares.extend(_extraer_padres_e_hijos(v))
-        elif isinstance(v, list):
-            limpios = [str(x).strip() for x in v if str(x).strip()]
-            if limpios:
-                pares.append((str(k).strip(), limpios))
-        elif v:
-            pares.append((str(k).strip(), [str(v).strip()]))
-    return pares
+    """Desenrolla clasificadores anidados (abuelo -> padre -> hijos) y unifica padres repetidos."""
+    acumulado: dict[str, list[str]] = {}
+    orden: list[str] = []
+
+    def _recorrer(nodo: Any) -> None:
+        if not isinstance(nodo, dict):
+            return
+        for k, v in nodo.items():
+            clave_padre = str(k or "").strip()
+            if not clave_padre or _es_clasificador_omitido(clave_padre):
+                continue
+            if isinstance(v, dict):
+                _recorrer(v)
+            elif isinstance(v, list):
+                limpios = [str(x).strip() for x in v if str(x).strip()]
+                if limpios:
+                    if clave_padre not in acumulado:
+                        acumulado[clave_padre] = []
+                        orden.append(clave_padre)
+                    for item in limpios:
+                        if item not in acumulado[clave_padre]:
+                            acumulado[clave_padre].append(item)
+            elif v:
+                val_str = str(v).strip()
+                if val_str:
+                    if clave_padre not in acumulado:
+                        acumulado[clave_padre] = []
+                        orden.append(clave_padre)
+                    if val_str not in acumulado[clave_padre]:
+                        acumulado[clave_padre].append(val_str)
+
+    _recorrer(clasificadores)
+    return [(p, acumulado[p]) for p in orden]
 
 
 _PLANTILLA_PUESTO_CACHE: dict[str, dict[str, Any]] = {}
@@ -182,13 +202,41 @@ async def _asignar_grupos(page: Page, grupo: str) -> None:
         await cancelar_y_cerrar_panel(page, "GRUPOS")
 
 
-async def _asignar_clasificadores(page: Page, clasificadores: dict[str, Any]) -> None:
+async def _asignar_clasificadores(
+    page: Page,
+    clasificadores: dict[str, Any],
+    on_progress: ProgressCallback | None = None,
+    base_pct: int = 55,
+    span_pct: int = 35,
+) -> int:
     if not isinstance(clasificadores, dict):
-        return
+        return 0
     pares = _extraer_padres_e_hijos(clasificadores)
-    for nombre_padre, hijos in pares:
+    if not pares:
+        return 0
+
+    total_bloques = len(pares)
+    total_marcados = 0
+    for idx, (nombre_padre, hijos) in enumerate(pares, start=1):
         if _es_clasificador_omitido(nombre_padre):
             continue
+        if on_progress is not None:
+            pct = base_pct + int((idx - 1) / max(total_bloques, 1) * span_pct)
+            await on_progress(pct, f"Clasificadores ({idx}/{total_bloques}): {nombre_padre}...")
+
+        # Auto-recuperación: si en edición de usuario existente Aryve salió de Edición, reactivarlo
+        if "/usuarios/id" not in page.url:
+            btn_ed = page.locator("xpath=//button[contains(@class,'btn-editar') or contains(@title,'Editar')]").first
+            if await btn_ed.is_visible():
+                try:
+                    await btn_ed.click(timeout=3_000)
+                except Exception:
+                    try:
+                        await btn_ed.evaluate("el => el.click()", timeout=2_000)
+                    except Exception:
+                        pass
+                await asyncio.sleep(1.0)
+
         if not await abrir_panel(page, "CLASIFICADORES"):
             continue
         ok_tipo = await seleccionar_opcion_select2(
@@ -198,13 +246,13 @@ async def _asignar_clasificadores(page: Page, clasificadores: dict[str, Any]) ->
             await cancelar_y_cerrar_panel(page, "CLASIFICADORES")
             continue
 
-        await asyncio.sleep(0.4)
-        for h in hijos:
-            await buscar_y_marcar_clasificador_hijo(page, h)
+        marcados = await marcar_clasificadores_hijos_lote(page, hijos)
+        total_marcados += marcados
 
         await guardar_y_cerrar_panel(
             page, "CLASIFICADORES", SELECTORES["btn_guardar_clasificadores"]
         )
+    return total_marcados
 
 
 async def llenar_y_guardar_usuario(
@@ -284,17 +332,24 @@ async def llenar_y_guardar_usuario(
 
     clasificadores = puesto_cfg.get("clasificadores") or {}
     if clasificadores:
-        await on_progress(88, "Asignando clasificadores del puesto...")
-        await _asignar_clasificadores(page, clasificadores)
+        await on_progress(86, "Asignando clasificadores del puesto...")
+        await _asignar_clasificadores(
+            page, clasificadores, on_progress=on_progress, base_pct=86, span_pct=8
+        )
 
+    url_final = page.url
+    id_aryve_creado = ""
     if guardar_prod:
         await on_progress(95, "Guardando usuario en Aryve...")
         await click_guardar_aryve(page)
-        await asyncio.sleep(2.5)
-
-    url_final = page.url
-    m_id = re.search(r"(?:[?&]id=|/usuarios/)(\d+)", url_final)
-    id_aryve_creado = m_id.group(1) if m_id else ""
+        for _ in range(40):
+            await asyncio.sleep(0.5)
+            url_final = page.url
+            m_id = re.search(r"(?:[?&]id=|/usuarios/)(\d+)", url_final)
+            if m_id:
+                id_aryve_creado = m_id.group(1)
+                break
+        await asyncio.sleep(1.0)
 
     return {
         "id_aryve": id_aryve_creado,
@@ -330,7 +385,7 @@ async def ejecutar_alta_usuario_playwright(
         async with async_playwright() as p:
             browser = await p.chromium.launch(
                 headless=True,
-                args=["--disable-dev-shm-usage", "--no-sandbox"],
+                args=["--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu"],
             )
             context = await browser.new_context(
                 ignore_https_errors=True,
@@ -372,7 +427,7 @@ async def ejecutar_alta_completa_playwright(
         async with async_playwright() as p:
             browser = await p.chromium.launch(
                 headless=True,
-                args=["--disable-dev-shm-usage", "--no-sandbox"],
+                args=["--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu"],
             )
             context = await browser.new_context(
                 ignore_https_errors=True,
@@ -425,7 +480,7 @@ async def ejecutar_asignacion_clasificadores_playwright(
         async with async_playwright() as p:
             browser = await p.chromium.launch(
                 headless=True,
-                args=["--disable-dev-shm-usage", "--no-sandbox"],
+                args=["--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu"],
             )
             context = await browser.new_context(
                 ignore_https_errors=True,
@@ -437,23 +492,83 @@ async def ejecutar_asignacion_clasificadores_playwright(
                 await on_progress(25, "Iniciando sesión en Aryve...")
                 await iniciar_sesion_aryve(page, aryve_user, aryve_pass)
 
-                await on_progress(42, f"Abriendo perfil #{uid_clean}...")
+                await on_progress(40, f"Abriendo perfil #{uid_clean}...")
                 await page.goto(url_perfil, wait_until="domcontentloaded", timeout=60_000)
+                await asyncio.sleep(1.5)
+                if f"/usuarios/{uid_clean}" not in page.url:
+                    await page.goto(url_perfil, wait_until="domcontentloaded", timeout=60_000)
+
                 btn_editar = page.locator(
                     "xpath=//button[contains(@class,'btn-editar') or contains(@title,'Editar')]"
                 ).first
                 await btn_editar.wait_for(state="visible", timeout=45_000)
-                await btn_editar.click(timeout=10_000)
-                await asyncio.sleep(1.0)
+                try:
+                    await page.locator(
+                        "xpath=//div[contains(@class,'panel-heading') and contains(translate(.,'abcdefghijklmnopqrstuvwxyz','ABCDEFGHIJKLMNOPQRSTUVWXYZ'),'CLASIFICADORES')]"
+                    ).first.wait_for(state="visible", timeout=20_000)
+                except Exception:
+                    pass
+                await asyncio.sleep(1.5)
 
-                await on_progress(60, "Asignando clasificadores del puesto...")
-                await _asignar_clasificadores(page, clasificadores)
+                # Entrar en modo edición con reintento seguro
+                en_edicion = False
+                for _ in range(5):
+                    if await page.locator("button.btn-editing, #formControl_Nombre").first.is_visible():
+                        await asyncio.sleep(1.0)
+                        if await page.locator("button.btn-editing, #formControl_Nombre").first.is_visible():
+                            en_edicion = True
+                            break
+                    if await btn_editar.is_visible():
+                        try:
+                            await btn_editar.click(timeout=4_000)
+                        except Exception:
+                            try:
+                                await btn_editar.evaluate("el => el.click()", timeout=2_000)
+                            except Exception:
+                                pass
+                    try:
+                        await page.locator("button.btn-editing, #formControl_Nombre").first.wait_for(
+                            state="visible", timeout=6_000
+                        )
+                    except Exception:
+                        await asyncio.sleep(1.0)
 
-                await on_progress(92, "Guardando cambios en Aryve...")
+                if not en_edicion:
+                    raise RuntimeError(f"No se pudo activar el modo Edición en el perfil #{uid_clean}.")
+                await asyncio.sleep(0.8)
+
+                await on_progress(52, "Asignando clasificadores del puesto...")
+                marcados = await _asignar_clasificadores(
+                    page, clasificadores, on_progress=on_progress, base_pct=52, span_pct=36
+                )
+
+                contador_panel = await leer_contador_panel(page, "CLASIFICADORES")
+                if contador_panel == 0 and marcados == 0:
+                    raise RuntimeError(
+                        f"No se pudo marcar ningún clasificador en Aryve para #{uid_clean}."
+                    )
+
+                await on_progress(92, f"Guardando {contador_panel} clasificadores en Aryve...")
                 await click_guardar_aryve(page)
-                await asyncio.sleep(2.5)
 
-                return {"id_aryve": uid_clean, "puesto": puesto_nom}
+                # Esperar confirmación real de guardado (regreso a modo vista con btn-editar visible)
+                try:
+                    await btn_editar.wait_for(state="visible", timeout=30_000)
+                except Exception:
+                    await asyncio.sleep(4.0)
+                await asyncio.sleep(1.5)
+
+                contador_final = await leer_contador_panel(page, "CLASIFICADORES")
+                if contador_final == 0:
+                    raise RuntimeError(
+                        f"Aryve no persistió los clasificadores al guardar el perfil #{uid_clean}."
+                    )
+
+                return {
+                    "id_aryve": uid_clean,
+                    "puesto": puesto_nom,
+                    "clasificadores_asignados": contador_final,
+                }
             finally:
                 await context.close()
                 await browser.close()
