@@ -21,6 +21,85 @@ _POSICION_SEMAPHORE = asyncio.Semaphore(1)
 ProgressCallback = Callable[[int, str], Awaitable[None]]
 
 
+async def llenar_y_guardar_posicion(
+    page,
+    datos: dict[str, Any],
+    on_progress: ProgressCallback,
+) -> dict[str, Any]:
+    """Llena y guarda una Posición en una sesión Playwright ya autenticada."""
+    clave = str(datos.get("clave") or "").strip().upper()
+    nombre = str(datos.get("nombre") or "").strip().upper()
+    categoria = str(datos.get("categoria") or nombre).strip().upper()
+    padre = str(datos.get("padre") or "").strip().upper()
+    estatus = str(datos.get("estatus") or "ACTIVO").strip().upper()
+
+    if not clave or not nombre:
+        raise RuntimeError("Clave y Nombre de la posición son obligatorios.")
+
+    await on_progress(25, "Abriendo formulario de nueva posición...")
+    await page.goto(ARYVE_POSICIONES_NUEVO_URL, wait_until="domcontentloaded", timeout=60_000)
+    await asyncio.sleep(1.5)
+
+    if "id?nuevo" not in page.url:
+        await page.goto(ARYVE_POSICIONES_URL, wait_until="domcontentloaded", timeout=60_000)
+        await asyncio.sleep(1.0)
+        btn_nuevo = page.locator(f"xpath={SELECTORES_POSICION['btn_nueva_posicion']}").first
+        if await btn_nuevo.count() > 0:
+            await btn_nuevo.click(timeout=5_000)
+            await asyncio.sleep(1.5)
+
+    await on_progress(35, f"Llenando {clave} - {nombre}...")
+    inp_clave = page.locator(f"#{SELECTORES_POSICION['clave']}")
+    await inp_clave.wait_for(state="visible", timeout=60_000)
+    await inp_clave.fill(clave)
+    await page.keyboard.press("Tab")
+
+    inp_nombre = page.locator(f"#{SELECTORES_POSICION['nombre']}")
+    await inp_nombre.fill(nombre)
+    await page.keyboard.press("Tab")
+
+    await on_progress(40, "Asignando categoría...")
+    ok_cat = False
+    for candidato in [categoria, nombre]:
+        if candidato and not ok_cat:
+            ok_cat = await seleccionar_opcion_select2(
+                page, SELECTORES_POSICION["categoria"], candidato
+            )
+        if not ok_cat and candidato:
+            for palabra in candidato.split():
+                if len(palabra) >= 3:
+                    ok_cat = await seleccionar_opcion_select2(
+                        page, SELECTORES_POSICION["categoria"], palabra
+                    )
+                    if ok_cat:
+                        break
+    if not ok_cat:
+        await on_progress(42, "Seleccionando categoría base en Aryve...")
+        await seleccionar_primera_opcion_select2(
+            page, SELECTORES_POSICION["categoria"]
+        )
+
+    if padre:
+        await on_progress(45, "Asignando puesto padre...")
+        await seleccionar_opcion_select2(
+            page, SELECTORES_POSICION["padre"], padre
+        )
+
+    await asyncio.sleep(0.5)
+    await on_progress(48, "Guardando posición en Aryve...")
+    await click_guardar_aryve(page)
+    await asyncio.sleep(2.5)
+
+    return {
+        "clave": clave,
+        "nombre": nombre,
+        "categoria": categoria,
+        "padre": padre,
+        "estatus": estatus,
+        "url_final": page.url,
+    }
+
+
 async def ejecutar_alta_posicion_playwright(
     datos: dict[str, Any],
     on_progress: ProgressCallback,
@@ -35,10 +114,6 @@ async def ejecutar_alta_posicion_playwright(
 
     clave = str(datos.get("clave") or "").strip().upper()
     nombre = str(datos.get("nombre") or "").strip().upper()
-    categoria = str(datos.get("categoria") or nombre).strip().upper()
-    padre = str(datos.get("padre") or "").strip().upper()
-    estatus = str(datos.get("estatus") or "ACTIVO").strip().upper()
-
     if not clave or not nombre:
         raise RuntimeError("Clave y Nombre de la posición son obligatorios.")
 
@@ -56,71 +131,9 @@ async def ejecutar_alta_posicion_playwright(
             page = await context.new_page()
 
             try:
-                await on_progress(30, "Iniciando sesión en Aryve...")
+                await on_progress(20, "Iniciando sesión en Aryve...")
                 await iniciar_sesion_aryve(page, aryve_user, aryve_pass)
-
-                await on_progress(45, "Abriendo formulario de nueva posición...")
-                await page.goto(ARYVE_POSICIONES_NUEVO_URL, wait_until="domcontentloaded", timeout=60_000)
-                await asyncio.sleep(1.5)
-
-                if "id?nuevo" not in page.url:
-                    await page.goto(ARYVE_POSICIONES_URL, wait_until="domcontentloaded", timeout=60_000)
-                    await asyncio.sleep(1.0)
-                    btn_nuevo = page.locator(f"xpath={SELECTORES_POSICION['btn_nueva_posicion']}").first
-                    if await btn_nuevo.count() > 0:
-                        await btn_nuevo.click(timeout=5_000)
-                        await asyncio.sleep(1.5)
-
-                await on_progress(60, f"Llenando {clave} - {nombre}...")
-                inp_clave = page.locator(f"#{SELECTORES_POSICION['clave']}")
-                await inp_clave.wait_for(state="visible", timeout=60_000)
-                await inp_clave.fill(clave)
-                await page.keyboard.press("Tab")
-
-                inp_nombre = page.locator(f"#{SELECTORES_POSICION['nombre']}")
-                await inp_nombre.fill(nombre)
-                await page.keyboard.press("Tab")
-
-                await on_progress(72, "Asignando categoría...")
-                ok_cat = False
-                for candidato in [categoria, nombre]:
-                    if candidato and not ok_cat:
-                        ok_cat = await seleccionar_opcion_select2(
-                            page, SELECTORES_POSICION["categoria"], candidato
-                        )
-                    if not ok_cat and candidato:
-                        for palabra in candidato.split():
-                            if len(palabra) >= 3:
-                                ok_cat = await seleccionar_opcion_select2(
-                                    page, SELECTORES_POSICION["categoria"], palabra
-                                )
-                                if ok_cat:
-                                    break
-                if not ok_cat:
-                    await on_progress(76, "Seleccionando categoría base en Aryve...")
-                    await seleccionar_primera_opcion_select2(
-                        page, SELECTORES_POSICION["categoria"]
-                    )
-
-                if padre:
-                    await on_progress(82, "Asignando puesto padre...")
-                    await seleccionar_opcion_select2(
-                        page, SELECTORES_POSICION["padre"], padre
-                    )
-
-                await asyncio.sleep(0.5)
-                await on_progress(92, "Guardando posición en Aryve...")
-                await click_guardar_aryve(page)
-                await asyncio.sleep(3.0)
-
-                return {
-                    "clave": clave,
-                    "nombre": nombre,
-                    "categoria": categoria,
-                    "padre": padre,
-                    "estatus": estatus,
-                    "url_final": page.url,
-                }
+                return await llenar_y_guardar_posicion(page, datos, on_progress)
             finally:
                 await context.close()
                 await browser.close()

@@ -1,6 +1,7 @@
 import { computed, reactive, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
+  createCompletoAryve,
   createPosicion,
   createPosicionAryve,
   createUsuario,
@@ -259,11 +260,83 @@ export const useUsuariosStore = defineStore('usuarios', () => {
     await loadUsuarios()
   }
 
+  async function _runCompletoPlaywright(): Promise<void> {
+    const nombreCreado = draftPosicion.nombre.trim().toUpperCase()
+    const posicionFinal = draftUsuario.posicionQuery.trim() || nombreCreado
+    if (!draftUsuario.posicionQuery.trim() && nombreCreado) {
+      draftUsuario.posicionQuery = nombreCreado
+    }
+
+    posBotStatus.value = 'running'
+    posBotError.value = ''
+    botStatus.value = 'running'
+    botError.value = ''
+
+    const { job_id } = await createCompletoAryve(
+      {
+        clave: draftPosicion.clave.trim().toUpperCase(),
+        nombre: nombreCreado,
+        categoria: draftPosicion.categoria.trim().toUpperCase() || nombreCreado,
+        padre: draftPosicion.padre.trim().toUpperCase(),
+        estatus: draftPosicion.estatus,
+        solo_local: false,
+      },
+      {
+        nombres: draftUsuario.nombres.trim(),
+        apellidos: draftUsuario.apellidos.trim(),
+        correo_clave: draftUsuario.correoClave.trim(),
+        posicion: posicionFinal,
+        guardar_produccion: true,
+      },
+    )
+
+    let posYaHecha = false
+    await new Promise<void>((resolve, reject) => {
+      subscribeCrearAryve(
+        job_id,
+        (data) => {
+          const resObj = data.result as Record<string, unknown> | undefined
+          if (resObj && resObj.posicion_ok && !posYaHecha) {
+            posYaHecha = true
+            posBotStatus.value = 'done'
+            draftPosicion.nombre = ''
+            draftPosicion.categoria = ''
+            draftPosicion.padre = ''
+          }
+          if (data.status === 'done') {
+            posBotStatus.value = 'done'
+            botStatus.value = 'done'
+            resolve()
+          } else if (data.status === 'error') {
+            const msg = data.error || data.message || 'Error en flujo completo'
+            if (!posYaHecha) {
+              posBotStatus.value = 'error'
+              posBotError.value = msg
+            }
+            botStatus.value = 'error'
+            botError.value = msg
+            reject(new Error(msg))
+          }
+        },
+        () => {
+          const msg = 'Se perdió la conexión SSE con Playwright.'
+          if (!posYaHecha) posBotStatus.value = 'error'
+          botStatus.value = 'error'
+          botError.value = msg
+          reject(new Error(msg))
+        },
+      )
+    })
+
+    await Promise.all([loadPosiciones(true), loadUsuarios()])
+    draftPosicion.clave = siguienteClave.value
+  }
+
   /**
    * Flujo inteligente:
    * - Si solo hay datos de Posición -> crea Posición (pinta carpeta verde).
    * - Si solo hay datos de Usuario -> crea Usuario (pinta usuario verde).
-   * - Si hay datos en AMBOS -> crea primero Posición (carpeta verde) y luego Usuario (usuario verde).
+   * - Si hay datos en AMBOS -> crea Posición y Usuario en 1 sola sesión Playwright.
    */
   async function ejecutarFlujoInteligente(origen: 'posicion' | 'usuario'): Promise<void> {
     const tienePosicion = Boolean(draftPosicion.clave.trim() && draftPosicion.nombre.trim())
@@ -273,26 +346,23 @@ export const useUsuariosStore = defineStore('usuarios', () => {
         draftUsuario.correoClave.trim(),
     )
 
+    if (tienePosicion && tieneUsuario) {
+      await _runCompletoPlaywright()
+      return
+    }
+
     if (origen === 'posicion') {
       if (!tienePosicion) {
         throw new Error('La Clave y el Nombre de la posición son obligatorios.')
       }
-      const posCreada = await _runPosicionPlaywright()
-      if (tieneUsuario) {
-        await _runUsuarioPlaywright(posCreada)
-      }
+      await _runPosicionPlaywright()
       return
     }
 
     if (!tieneUsuario) {
       throw new Error('Completa Nombre(s), Apellidos y Correo o Clave.')
     }
-
-    let posCreada = ''
-    if (tienePosicion) {
-      posCreada = await _runPosicionPlaywright()
-    }
-    await _runUsuarioPlaywright(posCreada)
+    await _runUsuarioPlaywright()
   }
 
   return {

@@ -32,6 +32,11 @@ class UsuarioCreateRequest(BaseModel):
     guardar_produccion: bool = True
 
 
+class AltaCompletaRequest(BaseModel):
+    posicion: PosicionCreateRequest
+    usuario: UsuarioCreateRequest
+
+
 class UsuarioUpdateRequest(BaseModel):
     nombres: str | None = None
     apellidos: str | None = None

@@ -13,8 +13,12 @@ from app.modules.login.service import (
     get_user_aryve_credentials,
 )
 from app.modules.usuarios.automation.posicion_bot import ejecutar_alta_posicion_playwright
-from app.modules.usuarios.automation.usuario_bot import ejecutar_alta_usuario_playwright
+from app.modules.usuarios.automation.usuario_bot import (
+    ejecutar_alta_completa_playwright,
+    ejecutar_alta_usuario_playwright,
+)
 from app.modules.usuarios.schemas import (
+    AltaCompletaRequest,
     CrearAryveJobResponse,
     PosicionCreateRequest,
     PosicionOut,
@@ -115,6 +119,69 @@ async def post_crear_posicion_aryve(
     return CrearAryveJobResponse(job_id=job_id, status="queued")
 
 
+@router.post("/crear-completo-aryve", response_model=CrearAryveJobResponse, status_code=status.HTTP_202_ACCEPTED)
+async def post_crear_completo_aryve(
+    body: AltaCompletaRequest,
+    authorization: str | None = Header(default=None),
+    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+) -> CrearAryveJobResponse:
+    """Crea Posición y Usuario en Aryve en una sola sesión Playwright (doble velocidad)."""
+    uid = extract_uid_from_request(authorization, session_cookie)
+    aryve_user, aryve_pass = await get_user_aryve_credentials(uid)
+    job_id = str(uuid.uuid4())
+    _set_job_state(job_id, "queued", 0, "En cola para sesión única Playwright...")
+
+    async def _runner() -> None:
+        async def _progress(pct: int, msg: str) -> None:
+            prev_res = (_ARYVE_JOB_STATES.get(job_id) or {}).get("result")
+            _set_job_state(job_id, "running", pct, msg, result=prev_res)
+
+        async def _on_pos_done(_pos_res: dict[str, Any]) -> None:
+            await crear_posicion(body.posicion)
+            _set_job_state(
+                job_id,
+                "running",
+                52,
+                f"Posición {body.posicion.clave} guardada. Creando usuario...",
+                result={"posicion_ok": True},
+            )
+
+        try:
+            res = await run_playwright_coro(
+                lambda: ejecutar_alta_completa_playwright(
+                    body.posicion.model_dump(),
+                    body.usuario.model_dump(),
+                    _progress,
+                    on_posicion_done=_on_pos_done,
+                    aryve_user=aryve_user,
+                    aryve_pass=aryve_pass,
+                )
+            )
+            await crear_usuario(body.usuario, extra=res.get("usuario"))
+            _set_job_state(
+                job_id,
+                "done",
+                100,
+                "Posición y Usuario creados en una sola sesión.",
+                result={"posicion_ok": True, **res},
+            )
+        except Exception as exc:
+            err_detail = str(exc) or exc.__class__.__name__
+            prev_res = (_ARYVE_JOB_STATES.get(job_id) or {}).get("result")
+            print(f"[CrearCompletoAryve] Error: {err_detail}")
+            _set_job_state(
+                job_id,
+                "error",
+                100,
+                "Error en flujo completo Playwright",
+                result=prev_res,
+                error=err_detail,
+            )
+
+    asyncio.create_task(_runner())
+    return CrearAryveJobResponse(job_id=job_id, status="queued")
+
+
 @router.get("/posiciones/crear-aryve/{job_id}/stream")
 async def stream_crear_posicion_aryve(request: Request, job_id: str) -> StreamingResponse:
     """Stream SSE silencioso del progreso de creación de posición."""
@@ -175,6 +242,69 @@ async def post_crear_usuario_aryve(
             err_detail = str(exc) or exc.__class__.__name__
             print(f"[CrearUsuarioAryve] Error: {err_detail}")
             _set_job_state(job_id, "error", 100, "Error en automatización Playwright", error=err_detail)
+
+    asyncio.create_task(_runner())
+    return CrearAryveJobResponse(job_id=job_id, status="queued")
+
+
+@router.post("/crear-completo-aryve", response_model=CrearAryveJobResponse, status_code=status.HTTP_202_ACCEPTED)
+async def post_crear_completo_aryve(
+    body: AltaCompletaRequest,
+    authorization: str | None = Header(default=None),
+    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+) -> CrearAryveJobResponse:
+    """Crea Posición y Usuario en Aryve en una sola sesión Playwright (doble velocidad)."""
+    uid = extract_uid_from_request(authorization, session_cookie)
+    aryve_user, aryve_pass = await get_user_aryve_credentials(uid)
+    job_id = str(uuid.uuid4())
+    _set_job_state(job_id, "queued", 0, "En cola para sesión única Playwright...")
+
+    async def _runner() -> None:
+        async def _progress(pct: int, msg: str) -> None:
+            prev_res = (_ARYVE_JOB_STATES.get(job_id) or {}).get("result")
+            _set_job_state(job_id, "running", pct, msg, result=prev_res)
+
+        async def _on_pos_done(_pos_res: dict[str, Any]) -> None:
+            await crear_posicion(body.posicion)
+            _set_job_state(
+                job_id,
+                "running",
+                52,
+                f"Posición {body.posicion.clave} guardada. Creando usuario...",
+                result={"posicion_ok": True},
+            )
+
+        try:
+            res = await run_playwright_coro(
+                lambda: ejecutar_alta_completa_playwright(
+                    body.posicion.model_dump(),
+                    body.usuario.model_dump(),
+                    _progress,
+                    on_posicion_done=_on_pos_done,
+                    aryve_user=aryve_user,
+                    aryve_pass=aryve_pass,
+                )
+            )
+            await crear_usuario(body.usuario, extra=res.get("usuario"))
+            _set_job_state(
+                job_id,
+                "done",
+                100,
+                "Posición y Usuario creados en una sola sesión.",
+                result={"posicion_ok": True, **res},
+            )
+        except Exception as exc:
+            err_detail = str(exc) or exc.__class__.__name__
+            prev_res = (_ARYVE_JOB_STATES.get(job_id) or {}).get("result")
+            print(f"[CrearCompletoAryve] Error: {err_detail}")
+            _set_job_state(
+                job_id,
+                "error",
+                100,
+                "Error en flujo completo Playwright",
+                result=prev_res,
+                error=err_detail,
+            )
 
     asyncio.create_task(_runner())
     return CrearAryveJobResponse(job_id=job_id, status="queued")

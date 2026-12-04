@@ -115,6 +115,23 @@ export async function createUsuarioAryve(
   return (await res.json()) as { job_id: string; status: string }
 }
 
+export async function createCompletoAryve(
+  posicion: PosicionCreatePayload,
+  usuario: UsuarioCreatePayload,
+): Promise<{ job_id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/usuarios/crear-completo-aryve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ posicion, usuario }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Error iniciando sesión única Playwright (${res.status})`)
+  }
+  return (await res.json()) as { job_id: string; status: string }
+}
+
 export function subscribeCrearAryve(
   jobId: string,
   onUpdate: (data: CrearAryveProgress) => void,

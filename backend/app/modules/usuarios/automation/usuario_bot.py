@@ -140,6 +140,109 @@ async def _asignar_clasificadores(page: Page, clasificadores: dict[str, Any]) ->
         )
 
 
+async def llenar_y_guardar_usuario(
+    page: Page,
+    datos: dict[str, Any],
+    puesto_cfg: dict[str, Any],
+    on_progress: ProgressCallback,
+) -> dict[str, Any]:
+    """Llena y guarda un usuario en una sesión Playwright ya autenticada."""
+    nombres = str(datos.get("nombres") or "").strip().upper()
+    apellidos = str(datos.get("apellidos") or "").strip().upper()
+    correo_clave = str(datos.get("correo_clave") or "").strip().lower()
+    puesto_nom = str(datos.get("posicion") or "").strip().upper()
+    guardar_prod = bool(datos.get("guardar_produccion", True))
+
+    await on_progress(58, "Abriendo formulario de nuevo usuario...")
+    await page.goto(ARYVE_NUEVO_USUARIO_URL, wait_until="domcontentloaded", timeout=60_000)
+    await page.locator(f"#{SELECTORES['nombre']}").wait_for(state="visible", timeout=60_000)
+
+    if _es_puesto_comisionable_ventas(puesto_nom):
+        await on_progress(64, "Configurando agente comisionable...")
+        await _configurar_agente_comisionable(page)
+
+    await on_progress(70, "Llenando datos generales y posición...")
+    clave_usuario = correo_clave.split("@")[0] if "@" in correo_clave else correo_clave
+    email_usuario = correo_clave if "@" in correo_clave else f"{clave_usuario}@velas.com"
+    telefono_usuario = str(datos.get("telefono") or puesto_cfg.get("telefono") or "8100000000").strip()
+    hoy_str = datetime.now().strftime("%d/%m/%Y")
+    fin_str = "31/12/2099"
+
+    await page.fill(f"#{SELECTORES['nombre']}", nombres)
+    await page.keyboard.press("Tab")
+    await page.fill(f"#{SELECTORES['apellidos']}", apellidos)
+    await page.keyboard.press("Tab")
+    await page.fill(f"#{SELECTORES['clave']}", clave_usuario)
+    await page.keyboard.press("Tab")
+    await page.fill(f"#{SELECTORES['correo']}", email_usuario)
+    await page.keyboard.press("Tab")
+    await page.fill(f"#{SELECTORES['telefono']}", telefono_usuario)
+    await page.keyboard.press("Tab")
+
+    for date_id, date_val in [(SELECTORES["inicio"], hoy_str), (SELECTORES["fin"], fin_str)]:
+        inp_date = page.locator(f"#{date_id}")
+        await inp_date.click(timeout=4_000)
+        await asyncio.sleep(0.2)
+        await page.keyboard.press("Control+A")
+        await page.keyboard.type(date_val, delay=20)
+        await page.keyboard.press("Enter")
+        await page.keyboard.press("Tab")
+        await asyncio.sleep(0.2)
+
+    chk = page.locator(f"#{SELECTORES['estatus_activo']}")
+    if await chk.count() > 0 and not await chk.is_checked():
+        lbl_est = page.locator(f"label[for='{SELECTORES['estatus_activo']}']").first
+        if await lbl_est.count() > 0:
+            await lbl_est.click()
+
+    if puesto_nom:
+        await seleccionar_posicion_disponible(page, SELECTORES["caja_posicion"], puesto_nom)
+
+    area_org = str(puesto_cfg.get("area_organizacion") or puesto_cfg.get("area") or "").strip()
+    if area_org:
+        await seleccionar_opcion_select2(page, SELECTORES["caja_area"], area_org)
+
+    tz = str(puesto_cfg.get("time_zone") or "Guadalajara, Ciudad de México, Monterrey")
+    await seleccionar_opcion_select2(page, SELECTORES["caja_timezone"], tz)
+    await asyncio.sleep(0.4)
+
+    await on_progress(80, "Asignando niveles y grupos...")
+    for n in puesto_cfg.get("niveles_asignados") or []:
+        if isinstance(n, dict) and n.get("compania") and n.get("nivel"):
+            await _asignar_niveles(page, n["compania"], n["nivel"])
+
+    for g in puesto_cfg.get("grupos") or []:
+        if g:
+            await _asignar_grupos(page, str(g))
+
+    clasificadores = puesto_cfg.get("clasificadores") or {}
+    if clasificadores:
+        await on_progress(88, "Asignando clasificadores del puesto...")
+        await _asignar_clasificadores(page, clasificadores)
+
+    if guardar_prod:
+        await on_progress(95, "Guardando usuario en Aryve...")
+        await click_guardar_aryve(page)
+        await asyncio.sleep(2.5)
+
+    url_final = page.url
+    m_id = re.search(r"(?:[?&]id=|/usuarios/)(\d+)", url_final)
+    id_aryve_creado = m_id.group(1) if m_id else ""
+
+    return {
+        "id_aryve": id_aryve_creado,
+        "clave": clave_usuario,
+        "nombres": nombres,
+        "apellidos": apellidos,
+        "correo_clave": email_usuario,
+        "posicion": puesto_nom,
+        "area": area_org,
+        "telefono": telefono_usuario,
+        "vigencia_fin": fin_str,
+        "url_final": url_final,
+    }
+
+
 async def ejecutar_alta_usuario_playwright(
     datos: dict[str, Any],
     on_progress: ProgressCallback,
@@ -152,12 +255,7 @@ async def ejecutar_alta_usuario_playwright(
     if not aryve_user or not aryve_pass:
         raise RuntimeError("Faltan credenciales de Aryve (configúralas en tu perfil o en .env).")
 
-    nombres = str(datos.get("nombres") or "").strip().upper()
-    apellidos = str(datos.get("apellidos") or "").strip().upper()
-    correo_clave = str(datos.get("correo_clave") or "").strip().lower()
     puesto_nom = str(datos.get("posicion") or "").strip().upper()
-    guardar_prod = bool(datos.get("guardar_produccion", True))
-
     puesto_cfg = await _cargar_plantilla_puesto(puesto_nom)
 
     async with _PLAYWRIGHT_SEMAPHORE:
@@ -176,95 +274,55 @@ async def ejecutar_alta_usuario_playwright(
             try:
                 await on_progress(25, "Iniciando sesión en Aryve...")
                 await iniciar_sesion_aryve(page, aryve_user, aryve_pass)
+                return await llenar_y_guardar_usuario(page, datos, puesto_cfg, on_progress)
+            finally:
+                await context.close()
+                await browser.close()
 
-                await on_progress(38, "Abriendo formulario de nuevo usuario...")
-                await page.goto(ARYVE_NUEVO_USUARIO_URL, wait_until="domcontentloaded", timeout=60_000)
-                await page.locator(f"#{SELECTORES['nombre']}").wait_for(state="visible", timeout=60_000)
 
-                if _es_puesto_comisionable_ventas(puesto_nom):
-                    await on_progress(45, "Configurando agente comisionable...")
-                    await _configurar_agente_comisionable(page)
+async def ejecutar_alta_completa_playwright(
+    pos_datos: dict[str, Any],
+    usr_datos: dict[str, Any],
+    on_progress: ProgressCallback,
+    on_posicion_done: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    aryve_user: str = "",
+    aryve_pass: str = "",
+) -> dict[str, Any]:
+    """Crea Posición y Usuario en Aryve reutilizando 1 solo navegador y 1 solo login."""
+    from app.modules.usuarios.automation.posicion_bot import llenar_y_guardar_posicion
 
-                await on_progress(55, "Llenando datos generales y posición...")
-                clave_usuario = correo_clave.split("@")[0] if "@" in correo_clave else correo_clave
-                email_usuario = correo_clave if "@" in correo_clave else f"{clave_usuario}@velas.com"
-                telefono_usuario = str(datos.get("telefono") or puesto_cfg.get("telefono") or "8100000000").strip()
-                hoy_str = datetime.now().strftime("%d/%m/%Y")
-                fin_str = "31/12/2099"
+    if not aryve_user or not aryve_pass:
+        aryve_user, aryve_pass = get_aryve_credentials()
+    if not aryve_user or not aryve_pass:
+        raise RuntimeError("Faltan credenciales de Aryve (configúralas en tu perfil o en .env).")
 
-                await page.fill(f"#{SELECTORES['nombre']}", nombres)
-                await page.keyboard.press("Tab")
-                await page.fill(f"#{SELECTORES['apellidos']}", apellidos)
-                await page.keyboard.press("Tab")
-                await page.fill(f"#{SELECTORES['clave']}", clave_usuario)
-                await page.keyboard.press("Tab")
-                await page.fill(f"#{SELECTORES['correo']}", email_usuario)
-                await page.keyboard.press("Tab")
-                await page.fill(f"#{SELECTORES['telefono']}", telefono_usuario)
-                await page.keyboard.press("Tab")
+    puesto_nom = str(usr_datos.get("posicion") or pos_datos.get("nombre") or "").strip().upper()
+    usr_datos = {**usr_datos, "posicion": puesto_nom}
+    puesto_cfg = await _cargar_plantilla_puesto(puesto_nom)
 
-                for date_id, date_val in [(SELECTORES["inicio"], hoy_str), (SELECTORES["fin"], fin_str)]:
-                    inp_date = page.locator(f"#{date_id}")
-                    await inp_date.click(timeout=4_000)
-                    await asyncio.sleep(0.2)
-                    await page.keyboard.press("Control+A")
-                    await page.keyboard.type(date_val, delay=20)
-                    await page.keyboard.press("Enter")
-                    await page.keyboard.press("Tab")
-                    await asyncio.sleep(0.2)
+    async with _PLAYWRIGHT_SEMAPHORE:
+        await on_progress(10, "Iniciando navegador Playwright (sesión única)...")
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(
+                headless=True,
+                args=["--disable-dev-shm-usage", "--no-sandbox"],
+            )
+            context = await browser.new_context(
+                ignore_https_errors=True,
+                viewport={"width": 1440, "height": 900},
+            )
+            page = await context.new_page()
 
-                chk = page.locator(f"#{SELECTORES['estatus_activo']}")
-                if await chk.count() > 0 and not await chk.is_checked():
-                    lbl_est = page.locator(f"label[for='{SELECTORES['estatus_activo']}']").first
-                    if await lbl_est.count() > 0:
-                        await lbl_est.click()
+            try:
+                await on_progress(18, "Iniciando sesión única en Aryve...")
+                await iniciar_sesion_aryve(page, aryve_user, aryve_pass)
 
-                if puesto_nom:
-                    await seleccionar_posicion_disponible(page, SELECTORES["caja_posicion"], puesto_nom)
+                pos_res = await llenar_y_guardar_posicion(page, pos_datos, on_progress)
+                if on_posicion_done is not None:
+                    await on_posicion_done(pos_res)
 
-                area_org = str(puesto_cfg.get("area_organizacion") or puesto_cfg.get("area") or "").strip()
-                if area_org:
-                    await seleccionar_opcion_select2(page, SELECTORES["caja_area"], area_org)
-
-                tz = str(puesto_cfg.get("time_zone") or "Guadalajara, Ciudad de México, Monterrey")
-                await seleccionar_opcion_select2(page, SELECTORES["caja_timezone"], tz)
-                await asyncio.sleep(0.4)
-
-                await on_progress(70, "Asignando niveles y grupos...")
-                for n in puesto_cfg.get("niveles_asignados") or []:
-                    if isinstance(n, dict) and n.get("compania") and n.get("nivel"):
-                        await _asignar_niveles(page, n["compania"], n["nivel"])
-
-                for g in puesto_cfg.get("grupos") or []:
-                    if g:
-                        await _asignar_grupos(page, str(g))
-
-                clasificadores = puesto_cfg.get("clasificadores") or {}
-                if clasificadores:
-                    await on_progress(85, "Asignando clasificadores del puesto...")
-                    await _asignar_clasificadores(page, clasificadores)
-
-                if guardar_prod:
-                    await on_progress(95, "Guardando usuario en Aryve...")
-                    await click_guardar_aryve(page)
-                    await asyncio.sleep(2.5)
-
-                url_final = page.url
-                m_id = re.search(r"(?:[?&]id=|/usuarios/)(\d+)", url_final)
-                id_aryve_creado = m_id.group(1) if m_id else ""
-
-                return {
-                    "id_aryve": id_aryve_creado,
-                    "clave": clave_usuario,
-                    "nombres": nombres,
-                    "apellidos": apellidos,
-                    "correo_clave": email_usuario,
-                    "posicion": puesto_nom,
-                    "area": area_org,
-                    "telefono": telefono_usuario,
-                    "vigencia_fin": fin_str,
-                    "url_final": url_final,
-                }
+                usr_res = await llenar_y_guardar_usuario(page, usr_datos, puesto_cfg, on_progress)
+                return {"posicion": pos_res, "usuario": usr_res}
             finally:
                 await context.close()
                 await browser.close()
