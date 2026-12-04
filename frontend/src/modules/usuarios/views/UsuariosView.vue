@@ -56,15 +56,15 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- Fila 2: Buscador, Detalle y Clasificadores (en móvil Clasificadores queda abajo) -->
+    <!-- Fila 2: Buscador, Detalle (misma altura) y Clasificadores debajo del buscador -->
     <div
       v-show="mobileTab === 'todo' || mobileTab === 'buscar'"
-      class="grid grid-cols-1 xl:grid-cols-2 gap-4 sm:gap-5 items-start"
+      class="grid grid-cols-1 xl:grid-cols-2 gap-4 sm:gap-5 items-stretch"
     >
       <div class="order-1 xl:order-none xl:col-start-1 xl:row-start-1">
         <BuscadorUsuariosCard />
       </div>
-      <div class="order-2 xl:order-none xl:col-start-2 xl:row-start-1 xl:row-span-2">
+      <div class="order-2 xl:order-none xl:col-start-2 xl:row-start-1">
         <DetalleUsuarioCard />
       </div>
       <div class="order-3 xl:order-none xl:col-start-1 xl:row-start-2">
