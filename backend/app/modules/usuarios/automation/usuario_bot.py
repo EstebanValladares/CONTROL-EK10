@@ -247,11 +247,14 @@ async def _asignar_clasificadores(
             continue
 
         marcados = await marcar_clasificadores_hijos_lote(page, hijos)
-        total_marcados += marcados
-
-        await guardar_y_cerrar_panel(
-            page, "CLASIFICADORES", SELECTORES["btn_guardar_clasificadores"]
-        )
+        if marcados > 0:
+            total_marcados += marcados
+            await guardar_y_cerrar_panel(
+                page, "CLASIFICADORES", SELECTORES["btn_guardar_clasificadores"]
+            )
+        else:
+            # Si ninguno existe ya en Aryve (o ya estaban asignados), cerrar panel sin esperar timeout
+            await cancelar_y_cerrar_panel(page, "CLASIFICADORES")
     return total_marcados
 
 
@@ -543,9 +546,15 @@ async def ejecutar_asignacion_clasificadores_playwright(
                 )
 
                 contador_panel = await leer_contador_panel(page, "CLASIFICADORES")
+                if marcados == 0 and contador_panel > 0:
+                    return {
+                        "id_aryve": uid_clean,
+                        "puesto": puesto_nom,
+                        "clasificadores_asignados": contador_panel,
+                    }
                 if contador_panel == 0 and marcados == 0:
                     raise RuntimeError(
-                        f"No se pudo marcar ningún clasificador en Aryve para #{uid_clean}."
+                        f"Ninguno de los clasificadores del puesto existe disponible en Aryve para #{uid_clean}."
                     )
 
                 await on_progress(92, f"Guardando {contador_panel} clasificadores en Aryve...")

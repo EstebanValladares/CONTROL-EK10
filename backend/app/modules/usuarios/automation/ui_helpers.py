@@ -381,17 +381,26 @@ async def marcar_clasificadores_hijos_lote(page: Page, hijos: list[str]) -> int:
         return 0
 
     panel = _panel_locator(page, "CLASIFICADORES")
-    # Esperar que carguen las filas del DataGrid tras elegir TipoClasificador
-    for _ in range(35):
+    # Esperar hasta 3s a que carguen filas o aparezca "Sin datos" (.dx-datagrid-nodata)
+    tiene_filas = False
+    for _ in range(15):
         if await panel.locator("tr.dx-data-row").count() > 0:
+            tiene_filas = True
+            break
+        nodata = panel.locator(".dx-datagrid-nodata")
+        if await nodata.count() > 0 and await nodata.first.is_visible():
             break
         await asyncio.sleep(0.2)
-    await asyncio.sleep(0.25)
+
+    if not tiene_filas:
+        return 0
+    await asyncio.sleep(0.15)
 
     js_mark_batch = """(el, targets) => {
         const norm = (s) => (s || '').replace(/\\s+/g, ' ').trim().toUpperCase();
         const stripAcc = (s) => norm(s).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');
         const rows = Array.from(el.querySelectorAll('tr.dx-data-row'));
+        const hasPagination = el.querySelectorAll('.dx-pages .dx-page').length > 1 || rows.length >= 20;
         const remaining = [];
 
         for (const target of targets) {
@@ -421,30 +430,33 @@ async def marcar_clasificadores_hijos_lote(page: Page, hijos: list[str]) -> int:
                 remaining.push(target);
             }
         }
-        return remaining;
+        return { remaining, hasPagination };
     }"""
 
     # 1. Pasada rápida en lote sobre las filas ya presentes en el DOM
-    faltantes: list[str] = await panel.evaluate(js_mark_batch, limpios)
+    batch_res = await panel.evaluate(js_mark_batch, limpios)
+    faltantes: list[str] = batch_res["remaining"]
+    tiene_paginacion: bool = bool(batch_res["hasPagination"])
     marcados = len(limpios) - len(faltantes)
 
-    # 2. Para tablas paginadas (ej. DESARROLLOS), filtrar en el buscador de DevExtreme
-    if faltantes:
+    # 2. Solo si la tabla tiene paginación (ej. DESARROLLOS), buscar faltantes;
+    # si no hay paginación, los que no estén simplemente ya no existen en Aryve y se ignoran al instante.
+    if faltantes and tiene_paginacion:
         inp = panel.locator(
             "input[aria-label='Buscar en la tabla de datos'], input.dx-texteditor-input"
         ).first
         if await inp.count() > 0 and await inp.is_visible():
             for clave in faltantes:
                 try:
-                    await inp.fill(clave, timeout=3_000)
-                    await asyncio.sleep(0.75)
-                    rem_single: list[str] = await panel.evaluate(js_mark_batch, [clave])
-                    if not rem_single:
+                    await inp.fill(clave, timeout=2_500)
+                    await asyncio.sleep(0.55)
+                    single_res = await panel.evaluate(js_mark_batch, [clave])
+                    if not single_res["remaining"]:
                         marcados += 1
                 except Exception:
                     continue
 
-    await asyncio.sleep(0.2)
+    await asyncio.sleep(0.15)
     return marcados
 
 
