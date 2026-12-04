@@ -136,20 +136,73 @@ export function subscribeCrearAryve(
   jobId: string,
   onUpdate: (data: CrearAryveProgress) => void,
   onError?: () => void,
-): EventSource {
+): { close: () => void } {
+  let closed = false
+  let pollTimer: ReturnType<typeof setTimeout> | null = null
+  let consecutiveFailures = 0
+
+  const stopAll = () => {
+    closed = true
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer)
+      pollTimer = null
+    }
+    source.close()
+  }
+
+  const pollStatus = async () => {
+    if (closed) return
+    try {
+      const res = await fetch(`${API_BASE}/usuarios/crear-aryve/${jobId}`, {
+        credentials: 'include',
+      })
+      if (!res.ok) {
+        consecutiveFailures += 1
+        if (res.status === 404 || consecutiveFailures >= 8) {
+          stopAll()
+          onError?.()
+          return
+        }
+      } else {
+        consecutiveFailures = 0
+        const parsed = (await res.json()) as CrearAryveProgress
+        onUpdate(parsed)
+        if (parsed.status === 'done' || parsed.status === 'error') {
+          stopAll()
+          return
+        }
+      }
+    } catch {
+      consecutiveFailures += 1
+      if (consecutiveFailures >= 8) {
+        stopAll()
+        onError?.()
+        return
+      }
+    }
+    if (!closed) {
+      pollTimer = setTimeout(pollStatus, 2500)
+    }
+  }
+
   const source = new EventSource(`${API_BASE}/usuarios/crear-aryve/${jobId}/stream`)
   source.onmessage = (event) => {
+    if (closed) return
     const parsed = JSON.parse(event.data) as CrearAryveProgress
     onUpdate(parsed)
     if (parsed.status === 'done' || parsed.status === 'error') {
-      source.close()
+      stopAll()
     }
   }
   source.onerror = () => {
-    onError?.()
+    // Cloud Run / Firebase Hosting cortan streams SSE a los 60s o al cambiar de app en móvil:
+    // pasamos automáticamente a polling JSON sin abortar el trabajo en el servidor.
     source.close()
+    if (!closed && pollTimer === null) {
+      pollTimer = setTimeout(pollStatus, 1000)
+    }
   }
-  return source
+  return { close: stopAll }
 }
 
 export async function fetchPosiciones(forzar = false): Promise<PosicionesResponse> {

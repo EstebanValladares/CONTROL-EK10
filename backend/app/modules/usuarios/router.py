@@ -393,12 +393,25 @@ async def post_asignar_clasificadores_aryve(
     return CrearAryveJobResponse(job_id=job_id, status="queued")
 
 
+@router.get("/crear-aryve/{job_id}")
+async def get_crear_aryve_status(job_id: str) -> dict[str, Any]:
+    """Devuelve el estado actual de un job de Playwright (para fallback sin SSE)."""
+    state = _ARYVE_JOB_STATES.get(job_id)
+    if not state:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Job '{job_id}' no encontrado",
+        )
+    return state
+
+
 @router.get("/crear-aryve/{job_id}/stream")
 async def stream_crear_aryve(request: Request, job_id: str) -> StreamingResponse:
     """Stream SSE con el progreso en tiempo real del bot Playwright."""
 
     async def _events() -> AsyncGenerator[str, None]:
         last_sent = ""
+        ticks = 0
         while True:
             if await request.is_disconnected():
                 break
@@ -410,6 +423,9 @@ async def stream_crear_aryve(request: Request, job_id: str) -> StreamingResponse
                     yield f"data: {encoded}\n\n"
                     if state["status"] in {"done", "error"}:
                         break
+            ticks += 1
+            if ticks % 40 == 0:
+                yield ": ping\n\n"
             await asyncio.sleep(0.35)
 
     return StreamingResponse(_events(), media_type="text/event-stream")
