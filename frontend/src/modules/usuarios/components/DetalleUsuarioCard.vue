@@ -17,12 +17,10 @@ const avatarInitial = computed(() => {
   return ch || 'U'
 })
 
-// Resuelve el código POS-XXXX de la posición en O(1)
+// Usa únicamente la clave real de posición del usuario (evita mostrar el POS-XXXX de otra persona con mismo nombre)
 const resolvedPosClave = computed(() => {
   if (!user.value) return ''
-  if (user.value.posicion_clave) return user.value.posicion_clave
-  const posObj = store.posicionPorNombre.get((user.value.posicion || '').toUpperCase())
-  return posObj?.clave || ''
+  return (user.value.posicion_clave || '').trim().toUpperCase()
 })
 
 const aryveProfileUrl = computed(() => {
