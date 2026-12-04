@@ -1,0 +1,606 @@
+"""Cliente HTTP directo (sin navegador) para alta de Posiciones, Usuarios y Agentes en Aryve."""
+import asyncio
+import base64
+import json
+import re
+import unicodedata
+import urllib.parse
+from datetime import datetime
+from typing import Any, Awaitable, Callable
+
+import httpx
+
+from app.core.aryve_client import get_aryve_credentials
+from app.modules.usuarios.automation.selectores import ARYVE_BASE_URL, PATRONES_CLASIFICADORES_OMITIDOS
+
+ProgressCallback = Callable[[int, str], Awaitable[None]]
+
+_BASE_URL = ARYVE_BASE_URL.rstrip("/")
+_ESTATUS_ACTIVO = {"ID": 13, "Clave": "A", "Nombre": "Activo"}
+_ESTATUS_POS_DISPONIBLE = {"ID": 457, "Clave": "D", "Nombre": "Disponible"}
+_IDIOMA_ES_MX = {"ID": 384, "Clave": "es-MX", "Nombre": "Español (México)"}
+_PAIS_MX = {"ID": 1}
+
+
+def _norm(val: str) -> str:
+    limpio = "".join(
+        c for c in unicodedata.normalize("NFKD", str(val or "")) if not unicodedata.combining(c)
+    )
+    return re.sub(r"\s+", " ", limpio).strip().upper()
+
+
+def _enc(obj: dict[str, Any]) -> str:
+    raw = urllib.parse.quote(json.dumps(obj, separators=(",", ":")))
+    return base64.b64encode(raw.encode("utf-8")).decode("ascii")
+
+
+def _match_item(items: list[dict[str, Any]], target: str, keys: tuple[str, ...] = ("Nombre", "Clave")) -> dict[str, Any] | None:
+    """Busca coincidencia exacta o parcial sin acentos en un catálogo de Aryve."""
+    t_norm = _norm(target)
+    if not t_norm or not items:
+        return None
+    for item in items:
+        for k in keys:
+            if _norm(item.get(k) or "") == t_norm:
+                return item
+    for item in items:
+        for k in keys:
+            cand = _norm(item.get(k) or "")
+            if cand and (t_norm in cand or cand in t_norm):
+                return item
+    return None
+
+
+def _es_clasificador_omitido(nombre_padre: str) -> bool:
+    texto = _norm(nombre_padre)
+    return any(pat in texto for pat in PATRONES_CLASIFICADORES_OMITIDOS)
+
+
+def _es_puesto_comisionable_ventas(puesto_nombre: str) -> bool:
+    p = _norm(puesto_nombre)
+    return any(clave in p for clave in ("ASESOR DE VENT", "LIDER DE VENT", "GERENTE DE VENT"))
+
+
+def _extraer_padres_e_hijos(clasificadores: dict[str, Any]) -> list[tuple[str, list[str]]]:
+    """Desenrolla clasificadores anidados (abuelo -> padre -> hijos) unificando padres repetidos."""
+    acumulado: dict[str, list[str]] = {}
+    orden: list[str] = []
+
+    def _recorrer(nodo: Any) -> None:
+        if not isinstance(nodo, dict):
+            return
+        for k, v in nodo.items():
+            clave_padre = str(k or "").strip()
+            if not clave_padre or _es_clasificador_omitido(clave_padre):
+                continue
+            if isinstance(v, dict):
+                _recorrer(v)
+            elif isinstance(v, list):
+                limpios = [str(x).strip() for x in v if str(x).strip()]
+                if limpios:
+                    if clave_padre not in acumulado:
+                        acumulado[clave_padre] = []
+                        orden.append(clave_padre)
+                    for item in limpios:
+                        if item not in acumulado[clave_padre]:
+                            acumulado[clave_padre].append(item)
+            elif v:
+                val_str = str(v).strip()
+                if val_str:
+                    if clave_padre not in acumulado:
+                        acumulado[clave_padre] = []
+                        orden.append(clave_padre)
+                    if val_str not in acumulado[clave_padre]:
+                        acumulado[clave_padre].append(val_str)
+
+    _recorrer(clasificadores)
+    return [(p, acumulado[p]) for p in orden]
+
+
+def _extraer_id_respuesta(data: Any) -> str:
+    """Extrae el ID numérico devuelto por Aryve en un Save (dict, int o str)."""
+    if isinstance(data, dict):
+        uid = data.get("ID") or data.get("id") or data.get("Id")
+        if uid and int(uid) > 0:
+            return str(int(uid))
+        inner = data.get("Data") or data.get("data") or data.get("entidad")
+        if isinstance(inner, dict):
+            return _extraer_id_respuesta(inner)
+    elif isinstance(data, int) and data > 0:
+        return str(data)
+    return ""
+
+
+class AryveHttpSession:
+    """Sesión HTTP autenticada con cookies ASP.NET contra la API REST interna de Aryve."""
+
+    def __init__(self, aryve_user: str = "", aryve_pass: str = "") -> None:
+        if not aryve_user or not aryve_pass:
+            aryve_user, aryve_pass = get_aryve_credentials()
+        if not aryve_user or not aryve_pass:
+            raise RuntimeError("Faltan credenciales de Aryve (configúralas en tu perfil o en .env).")
+        self._user = aryve_user
+        self._pass = aryve_pass
+        self._headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Referer": f"{_BASE_URL}/",
+            "X-Requested-With": "XMLHttpRequest",
+        }
+        self.client: httpx.AsyncClient | None = None
+
+    async def __aenter__(self) -> "AryveHttpSession":
+        self.client = httpx.AsyncClient(verify=False, timeout=30.0, follow_redirects=True)
+        res = await self.client.post(
+            f"{_BASE_URL}/kontrol/login/validate",
+            data={"username": self._user, "password": self._pass, "returnUrl": "", "msj": ""},
+            headers=self._headers,
+        )
+        if res.status_code != 200 or ".AspNet.ApplicationCookie" not in self.client.cookies:
+            await self.client.aclose()
+            raise RuntimeError(f"Error autenticando en Aryve vía HTTP (status {res.status_code}).")
+        return self
+
+    async def __aexit__(self, *_args: Any) -> None:
+        if self.client is not None:
+            await self.client.aclose()
+            self.client = None
+
+    async def get_json(self, path: str) -> Any:
+        assert self.client is not None
+        res = await self.client.get(f"{_BASE_URL}/{path.lstrip('/')}", headers=self._headers)
+        res.raise_for_status()
+        return res.json()
+
+    async def post_json(self, path: str, payload: dict[str, Any]) -> Any:
+        assert self.client is not None
+        res = await self.client.post(f"{_BASE_URL}/{path.lstrip('/')}", json=payload, headers=self._headers)
+        res.raise_for_status()
+        return res.json()
+
+    async def put_json(self, path: str, payload: dict[str, Any]) -> Any:
+        assert self.client is not None
+        res = await self.client.put(f"{_BASE_URL}/{path.lstrip('/')}", json=payload, headers=self._headers)
+        if res.status_code >= 400:
+            raise RuntimeError(f"Aryve PUT {path} respondió HTTP {res.status_code}: {res.text[:300]}")
+        return res.json() if res.text.strip() else {}
+
+
+async def _crear_posicion_en_sesion(
+    api: AryveHttpSession,
+    datos: dict[str, Any],
+    on_progress: ProgressCallback,
+) -> dict[str, Any]:
+    clave = str(datos.get("clave") or "").strip().upper()
+    nombre = str(datos.get("nombre") or "").strip().upper()
+    categoria = str(datos.get("categoria") or nombre).strip().upper()
+    padre = str(datos.get("padre") or "").strip().upper()
+    estatus = str(datos.get("estatus") or "ACTIVO").strip().upper()
+
+    if not clave or not nombre:
+        raise RuntimeError("Clave y Nombre de la posición son obligatorios.")
+
+    await on_progress(30, f"Consultando catálogos para {clave}...")
+    cats_task = api.get_json(f"base/kontrol/categorias/all/{_enc({'activos': 1, 'PuestoActivo': 1})}")
+    padres_task = api.get_json(f"base/kontrol/Posiciones/Get/GetPosicionPadre/{_enc({'activos': 1, 'IdPosicion': 0})}")
+    cats, padres = await asyncio.gather(cats_task, padres_task)
+
+    cat_obj = _match_item(cats if isinstance(cats, list) else [], categoria) or _match_item(cats if isinstance(cats, list) else [], nombre)
+    if not cat_obj and isinstance(cats, list):
+        for palabra in categoria.split():
+            if len(palabra) >= 3:
+                cat_obj = _match_item(cats, palabra)
+                if cat_obj:
+                    break
+    if not cat_obj and isinstance(cats, list) and cats:
+        cat_obj = cats[0]
+
+    padre_obj = _match_item(padres if isinstance(padres, list) else [], padre) if padre else None
+
+    payload = {
+        "ID": -1,
+        "Clave": clave,
+        "Nombre": nombre,
+        "Padre": padre_obj,
+        "IdPadre": padre_obj.get("ID") if isinstance(padre_obj, dict) else None,
+        "Categoria": cat_obj,
+        "IdCategoria": cat_obj.get("ID") if isinstance(cat_obj, dict) else None,
+        "Estatus": _ESTATUS_POS_DISPONIBLE,
+        "IdEstatus": _ESTATUS_POS_DISPONIBLE["ID"],
+        "Version": None,
+    }
+
+    await on_progress(45, f"Guardando posición {clave} en Aryve (HTTP)...")
+    saved = await api.put_json("base/kontrol/posiciones/save", payload)
+    id_pos = _extraer_id_respuesta(saved)
+
+    return {
+        "id_posicion": id_pos,
+        "clave": clave,
+        "nombre": nombre,
+        "categoria": categoria,
+        "padre": padre,
+        "estatus": estatus,
+        "modo": "http",
+    }
+
+
+def _seleccionar_posicion_disponible_lista(
+    posiciones: list[dict[str, Any]], puesto_nom: str
+) -> dict[str, Any] | None:
+    target = _norm(puesto_nom)
+    if not target or not posiciones:
+        return None
+
+    candidatos: list[tuple[int, int, dict[str, Any]]] = []
+    for p in posiciones:
+        nom = _norm(p.get("Nombre") or "")
+        cve = _norm(p.get("Clave") or "")
+        est = p.get("Estatus") if isinstance(p.get("Estatus"), dict) else {}
+        est_cve = _norm(est.get("Clave") or "")
+        est_nom = _norm(est.get("Nombre") or "")
+        disponible = (not est_cve or est_cve == "D" or "DISPONIBLE" in est_nom) and not p.get("IdUsuario")
+        if not disponible:
+            continue
+        if target in nom or target in cve:
+            m = re.search(r"POS-(\d+)", cve)
+            num = int(m.group(1)) if m else 0
+            exacto = 1 if nom == target else 0
+            candidatos.append((exacto, num, p))
+
+    if not candidatos:
+        return None
+    candidatos.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return candidatos[0][2]
+
+
+async def _construir_clasificadores_payload(
+    api: AryveHttpSession,
+    clasificadores_cfg: dict[str, Any],
+) -> list[dict[str, Any]]:
+    pares = _extraer_padres_e_hijos(clasificadores_cfg)
+    if not pares:
+        return []
+
+    tipos = await api.get_json(f"base/kontrol/tiposClasificador/all/{_enc({'activos': 1})}")
+    tipos_list = tipos if isinstance(tipos, list) else []
+
+    tareas = []
+    tipos_resueltos: list[tuple[dict[str, Any], list[str]]] = []
+    for nombre_padre, hijos in pares:
+        tipo_obj = _match_item(tipos_list, nombre_padre, keys=("Nombre", "Clave"))
+        if not tipo_obj:
+            continue
+        id_tipo = tipo_obj.get("ID")
+        if not id_tipo:
+            continue
+        tipos_resueltos.append((tipo_obj, hijos))
+        tareas.append(
+            api.get_json(f"base/kontrol/clasificadores/all/{_enc({'idTipoClasificador': int(id_tipo), 'activos': 1})}")
+        )
+
+    if not tareas:
+        return []
+
+    respuestas = await asyncio.gather(*tareas, return_exceptions=True)
+    salida: list[dict[str, Any]] = []
+    vistos: set[tuple[int, int]] = set()
+
+    for (tipo_obj, hijos_objetivo), resp in zip(tipos_resueltos, respuestas):
+        if isinstance(resp, Exception) or not isinstance(resp, list):
+            continue
+        id_tipo = int(tipo_obj["ID"])
+        for h in hijos_objetivo:
+            hijo_obj = _match_item(resp, h, keys=("Nombre", "Clave"))
+            if not hijo_obj or not hijo_obj.get("ID"):
+                continue
+            id_hijo = int(hijo_obj["ID"])
+            if (id_tipo, id_hijo) in vistos:
+                continue
+            vistos.add((id_tipo, id_hijo))
+            salida.append(
+                {
+                    "ID": -1,
+                    "IdEntidad": -1,
+                    "ClaveEntidad": "USUARIOS",
+                    "IdTipoClasificador": id_tipo,
+                    "TipoClasificador": tipo_obj,
+                    "IdClasificador": id_hijo,
+                    "Clasificador": hijo_obj,
+                    "IdEstatus": _ESTATUS_ACTIVO["ID"],
+                    "Estatus": _ESTATUS_ACTIVO,
+                    "Estado": 1,
+                }
+            )
+    return salida
+
+
+async def _activar_agente_comisionable_http(api: AryveHttpSession, id_usuario: str) -> None:
+    uid = int(id_usuario)
+    agente = await api.post_json("usuario/agente", {"id": uid})
+    if not isinstance(agente, dict):
+        return
+    agente["Comisionable"] = True
+    agente["IdUsuario"] = uid
+    if not agente.get("ID"):
+        agente["ID"] = -1
+    if not agente.get("Estatus"):
+        agente["Estatus"] = _ESTATUS_ACTIVO
+        agente["IdEstatus"] = _ESTATUS_ACTIVO["ID"]
+    await api.put_json("base/scv/agentes/save", agente)
+
+
+async def _crear_usuario_en_sesion(
+    api: AryveHttpSession,
+    datos: dict[str, Any],
+    puesto_cfg: dict[str, Any],
+    on_progress: ProgressCallback,
+) -> dict[str, Any]:
+    nombres = str(datos.get("nombres") or "").strip().upper()
+    apellidos = str(datos.get("apellidos") or "").strip().upper()
+    correo_clave = str(datos.get("correo_clave") or "").strip().lower()
+    puesto_nom = str(datos.get("posicion") or "").strip().upper()
+    guardar_prod = bool(datos.get("guardar_produccion", True))
+
+    clave_usuario = correo_clave
+    email_usuario = correo_clave if "@" in correo_clave else f"{correo_clave}@grupovelas.com"
+    telefono_usuario = str(datos.get("telefono") or puesto_cfg.get("telefono") or "8100000000").strip()
+    hoy_iso = datetime.now().strftime("%Y-%m-%dT12:00:00")
+    fin_iso = "2099-12-31T12:00:00"
+    fin_str = "31/12/2099"
+    area_org = str(puesto_cfg.get("area_organizacion") or puesto_cfg.get("area") or "").strip()
+    tz_nom = str(puesto_cfg.get("time_zone") or "Guadalajara, Ciudad de México, Monterrey")
+
+    await on_progress(65, "Cargando catálogos de usuario en Aryve (HTTP)...")
+    (
+        posiciones,
+        areas,
+        timezones,
+        idiomas,
+        companias,
+        niveles,
+        grupos,
+    ) = await asyncio.gather(
+        api.get_json(f"base/kontrol/Posiciones/Get/GetAllEstatusPosiciones/{_enc({'Usuarios': 1})}"),
+        api.get_json("catalogos/get(AREASORGANIZACION)"),
+        api.get_json("catalogos/get(TIMEZONE)"),
+        api.get_json("catalogos/get(IDIOMA)"),
+        api.get_json(f"base/kontrol/companias/all/{_enc({'activos': 1})}"),
+        api.get_json(f"base/kontrol/niveles/all/{_enc({'activos': 1})}"),
+        api.get_json(f"base/kontrol/gruposUsuario/all/{_enc({'activos': 1})}"),
+    )
+
+    pos_obj = _seleccionar_posicion_disponible_lista(
+        posiciones if isinstance(posiciones, list) else [], puesto_nom
+    )
+    area_obj = _match_item(areas if isinstance(areas, list) else [], area_org) if area_org else None
+    tz_obj = _match_item(timezones if isinstance(timezones, list) else [], tz_nom) or _match_item(
+        timezones if isinstance(timezones, list) else [], "Guadalajara"
+    )
+    idioma_obj = _match_item(idiomas if isinstance(idiomas, list) else [], "es-MX") or _IDIOMA_ES_MX
+
+    niveles_payload: list[dict[str, Any]] = []
+    comp_list = companias if isinstance(companias, list) else []
+    niv_list = niveles if isinstance(niveles, list) else []
+    for n in puesto_cfg.get("niveles_asignados") or []:
+        if not isinstance(n, dict) or not n.get("compania") or not n.get("nivel"):
+            continue
+        comp_obj = _match_item(comp_list, str(n["compania"]))
+        niv_obj = _match_item(niv_list, str(n["nivel"]))
+        if comp_obj and niv_obj:
+            niveles_payload.append(
+                {
+                    "ID": -1,
+                    "IdCompania": comp_obj["ID"],
+                    "Compania": comp_obj,
+                    "IdNivel": niv_obj["ID"],
+                    "Nivel": niv_obj,
+                    "Estatus": _ESTATUS_ACTIVO,
+                    "IdEstatus": _ESTATUS_ACTIVO["ID"],
+                    "Estado": 1,
+                }
+            )
+
+    grupos_payload: list[dict[str, Any]] = []
+    grp_list = grupos if isinstance(grupos, list) else []
+    for g in puesto_cfg.get("grupos") or []:
+        if not g:
+            continue
+        grp_obj = _match_item(grp_list, str(g))
+        if grp_obj:
+            grupos_payload.append(
+                {
+                    "ID": -1,
+                    "IdGrupo": grp_obj["ID"],
+                    "Grupo": grp_obj,
+                    "Estatus": _ESTATUS_ACTIVO,
+                    "IdEstatus": _ESTATUS_ACTIVO["ID"],
+                    "Estado": 1,
+                }
+            )
+
+    await on_progress(82, "Resolviendo clasificadores del puesto (HTTP)...")
+    clasif_payload = await _construir_clasificadores_payload(
+        api, puesto_cfg.get("clasificadores") or {}
+    )
+
+    usuario_payload: dict[str, Any] = {
+        "ID": -1,
+        "Bloqueado": False,
+        "Clave": clave_usuario,
+        "Nombre": nombres,
+        "Apellidos": apellidos,
+        "DashBoard": None,
+        "Email": email_usuario,
+        "VigenciaInicio": hoy_iso,
+        "FechaInactivo": None,
+        "VigenciaFin": fin_iso,
+        "InicioOperaciones": None,
+        "Posicion": pos_obj,
+        "IdPosicion": pos_obj.get("ID") if isinstance(pos_obj, dict) else None,
+        "AreaOrganizacion": area_obj,
+        "IdAreaOrganizacion": area_obj.get("ID") if isinstance(area_obj, dict) else None,
+        "TimeZone": tz_obj,
+        "IdTimeZone": tz_obj.get("ID") if isinstance(tz_obj, dict) else 172,
+        "Idioma": idioma_obj,
+        "IdIdioma": idioma_obj.get("ID") if isinstance(idioma_obj, dict) else 384,
+        "PaisTelefono": _PAIS_MX,
+        "IdPaisTelefono": _PAIS_MX["ID"],
+        "Telefono": telefono_usuario,
+        "Estatus": _ESTATUS_ACTIVO,
+        "IdEstatus": _ESTATUS_ACTIVO["ID"],
+        "Niveles": niveles_payload,
+        "Delegados": [],
+        "Grupos": grupos_payload,
+        "Clasificadores": clasif_payload,
+        "UsuarioGestor": None,
+        "Version": None,
+    }
+
+    id_aryve_creado = ""
+    if guardar_prod:
+        await on_progress(92, "Guardando usuario completo en Aryve (HTTP)...")
+        saved = await api.put_json("base/kontrol/usuarios/save", usuario_payload)
+        id_aryve_creado = _extraer_id_respuesta(saved)
+
+        if id_aryve_creado and _es_puesto_comisionable_ventas(puesto_nom):
+            await on_progress(97, "Activando agente comisionable (HTTP)...")
+            try:
+                await _activar_agente_comisionable_http(api, id_aryve_creado)
+            except Exception as exc:
+                print(f"[AryveHTTP] Aviso activando comisionable #{id_aryve_creado}: {exc}")
+
+    return {
+        "id_aryve": id_aryve_creado,
+        "clave": clave_usuario,
+        "nombres": nombres,
+        "apellidos": apellidos,
+        "correo_clave": email_usuario,
+        "posicion": puesto_nom,
+        "posicion_clave": str(pos_obj.get("Clave") or "").strip() if isinstance(pos_obj, dict) else "",
+        "area": area_org,
+        "telefono": telefono_usuario,
+        "vigencia_fin": fin_str,
+        "niveles_count": len(niveles_payload),
+        "grupos_count": len(grupos_payload),
+        "clasificadores_count": len(clasif_payload),
+        "modo": "http",
+    }
+
+
+async def ejecutar_alta_posicion_http(
+    datos: dict[str, Any],
+    on_progress: ProgressCallback,
+    aryve_user: str = "",
+    aryve_pass: str = "",
+) -> dict[str, Any]:
+    await on_progress(15, "Autenticando en Aryve (HTTP)...")
+    async with AryveHttpSession(aryve_user, aryve_pass) as api:
+        return await _crear_posicion_en_sesion(api, datos, on_progress)
+
+
+async def ejecutar_alta_usuario_http(
+    datos: dict[str, Any],
+    puesto_cfg: dict[str, Any],
+    on_progress: ProgressCallback,
+    aryve_user: str = "",
+    aryve_pass: str = "",
+) -> dict[str, Any]:
+    await on_progress(20, "Autenticando en Aryve (HTTP)...")
+    async with AryveHttpSession(aryve_user, aryve_pass) as api:
+        return await _crear_usuario_en_sesion(api, datos, puesto_cfg, on_progress)
+
+
+async def ejecutar_alta_completa_http(
+    pos_datos: dict[str, Any],
+    usr_datos: dict[str, Any],
+    puesto_cfg: dict[str, Any],
+    on_progress: ProgressCallback,
+    on_posicion_done: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    aryve_user: str = "",
+    aryve_pass: str = "",
+) -> dict[str, Any]:
+    await on_progress(15, "Autenticando sesión única en Aryve (HTTP)...")
+    async with AryveHttpSession(aryve_user, aryve_pass) as api:
+        pos_res = await _crear_posicion_en_sesion(api, pos_datos, on_progress)
+        if on_posicion_done is not None:
+            await on_posicion_done(pos_res)
+
+        puesto_nom = str(usr_datos.get("posicion") or pos_datos.get("nombre") or "").strip().upper()
+        usr_res = await _crear_usuario_en_sesion(
+            api, {**usr_datos, "posicion": puesto_nom}, puesto_cfg, on_progress
+        )
+        return {"posicion": pos_res, "usuario": usr_res}
+
+
+async def ejecutar_asignacion_clasificadores_http(
+    id_aryve: str,
+    puesto: str,
+    puesto_cfg: dict[str, Any],
+    on_progress: ProgressCallback,
+    aryve_user: str = "",
+    aryve_pass: str = "",
+) -> dict[str, Any]:
+    uid_clean = str(id_aryve or "").strip()
+    if not uid_clean or not uid_clean.isdigit():
+        raise RuntimeError("El usuario seleccionado no tiene un ID de Aryve válido.")
+
+    puesto_nom = str(puesto or "").strip().upper()
+    clasificadores_cfg = puesto_cfg.get("clasificadores") or {}
+    if not isinstance(clasificadores_cfg, dict) or not clasificadores_cfg:
+        raise RuntimeError(f"El puesto '{puesto_nom}' no tiene clasificadores configurados en Firestore.")
+
+    await on_progress(20, f"Cargando usuario #{uid_clean} en Aryve (HTTP)...")
+    async with AryveHttpSession(aryve_user, aryve_pass) as api:
+        uid_int = int(uid_clean)
+        usuario, niveles, grupos, cls_actuales, cls_nuevos = await asyncio.gather(
+            api.post_json("base/kontrol/usuarios/id/", {"id": uid_int}),
+            api.get_json(f"kontrol/usuarios/niveles/{_enc({'idUsuario': uid_int})}"),
+            api.get_json(f"base/kontrol/GruposUsuario/Get/GetGroupsDetailsUser/{_enc({'idUsuario': uid_int})}"),
+            api.get_json(f"base/kontrol/catalogoClasificador/Get/GetAllObject/{_enc({'claveEntidad': 'usuarios', 'idEntidad': uid_int})}"),
+            _construir_clasificadores_payload(api, clasificadores_cfg),
+        )
+
+        if not isinstance(usuario, dict) or not usuario.get("ID"):
+            raise RuntimeError(f"No se encontró el usuario #{uid_clean} en Aryve.")
+
+        actuales_list = cls_actuales if isinstance(cls_actuales, list) else []
+        existentes = {
+            (int(c.get("IdTipoClasificador") or 0), int(c.get("IdClasificador") or 0))
+            for c in actuales_list
+            if isinstance(c, dict)
+        }
+        combinados = list(actuales_list)
+        agregados = 0
+        for item in cls_nuevos:
+            clave_par = (int(item["IdTipoClasificador"]), int(item["IdClasificador"]))
+            if clave_par not in existentes:
+                existentes.add(clave_par)
+                item["IdEntidad"] = uid_int
+                combinados.append(item)
+                agregados += 1
+
+        if agregados == 0 and len(actuales_list) > 0:
+            return {
+                "id_aryve": uid_clean,
+                "puesto": puesto_nom,
+                "clasificadores_asignados": len(actuales_list),
+                "modo": "http",
+            }
+        if len(combinados) == 0:
+            raise RuntimeError(
+                f"Ninguno de los clasificadores del puesto existe disponible en Aryve para #{uid_clean}."
+            )
+
+        usuario["Niveles"] = niveles if isinstance(niveles, list) else []
+        usuario["Grupos"] = grupos if isinstance(grupos, list) else []
+        usuario["Clasificadores"] = combinados
+
+        await on_progress(85, f"Guardando {len(combinados)} clasificadores en Aryve (HTTP)...")
+        await api.put_json("base/kontrol/usuarios/save", usuario)
+
+        return {
+            "id_aryve": uid_clean,
+            "puesto": puesto_nom,
+            "clasificadores_asignados": len(combinados),
+            "modo": "http",
+        }

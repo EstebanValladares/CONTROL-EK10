@@ -12,6 +12,12 @@ from app.modules.login.service import (
     extract_uid_from_request,
     get_user_aryve_credentials,
 )
+from app.modules.usuarios.automation.aryve_http import (
+    ejecutar_alta_completa_http,
+    ejecutar_alta_posicion_http,
+    ejecutar_alta_usuario_http,
+    ejecutar_asignacion_clasificadores_http,
+)
 from app.modules.usuarios.automation.posicion_bot import ejecutar_alta_posicion_playwright
 from app.modules.usuarios.automation.usuario_bot import (
     _cargar_plantilla_puesto,
@@ -107,11 +113,17 @@ async def post_crear_posicion_aryve(
             _set_job_state(job_id, "running", pct, msg)
 
         try:
-            res = await run_playwright_coro(
-                lambda: ejecutar_alta_posicion_playwright(
+            try:
+                res = await ejecutar_alta_posicion_http(
                     body.model_dump(), _progress, aryve_user=aryve_user, aryve_pass=aryve_pass
                 )
-            )
+            except Exception as http_exc:
+                print(f"[CrearPosicionAryve] Fallback a Playwright por HTTP error: {http_exc}")
+                res = await run_playwright_coro(
+                    lambda: ejecutar_alta_posicion_playwright(
+                        body.model_dump(), _progress, aryve_user=aryve_user, aryve_pass=aryve_pass
+                    )
+                )
             await crear_posicion(body)
             _set_job_state(job_id, "done", 100, f"Posición {body.clave} guardada en Aryve y Firestore.", result=res)
         except Exception as exc:
@@ -140,7 +152,13 @@ async def post_crear_completo_aryve(
             prev_res = (_ARYVE_JOB_STATES.get(job_id) or {}).get("result")
             _set_job_state(job_id, "running", pct, msg, result=prev_res)
 
+        pos_done_flag = False
+
         async def _on_pos_done(_pos_res: dict[str, Any]) -> None:
+            nonlocal pos_done_flag
+            if pos_done_flag:
+                return
+            pos_done_flag = True
             await crear_posicion(body.posicion)
             _set_job_state(
                 job_id,
@@ -151,16 +169,39 @@ async def post_crear_completo_aryve(
             )
 
         try:
-            res = await run_playwright_coro(
-                lambda: ejecutar_alta_completa_playwright(
+            puesto_nom = str(body.usuario.posicion or body.posicion.nombre or "").strip().upper()
+            puesto_cfg = await _cargar_plantilla_puesto(puesto_nom)
+            try:
+                res = await ejecutar_alta_completa_http(
                     body.posicion.model_dump(),
                     body.usuario.model_dump(),
+                    puesto_cfg,
                     _progress,
                     on_posicion_done=_on_pos_done,
                     aryve_user=aryve_user,
                     aryve_pass=aryve_pass,
                 )
-            )
+            except Exception as http_exc:
+                print(f"[CrearCompletoAryve] Fallback a Playwright por HTTP error: {http_exc}")
+                if pos_done_flag:
+                    usr_datos = {**body.usuario.model_dump(), "posicion": puesto_nom}
+                    usr_res = await run_playwright_coro(
+                        lambda: ejecutar_alta_usuario_playwright(
+                            usr_datos, _progress, aryve_user=aryve_user, aryve_pass=aryve_pass
+                        )
+                    )
+                    res = {"posicion": {"clave": body.posicion.clave, "nombre": body.posicion.nombre}, "usuario": usr_res}
+                else:
+                    res = await run_playwright_coro(
+                        lambda: ejecutar_alta_completa_playwright(
+                            body.posicion.model_dump(),
+                            body.usuario.model_dump(),
+                            _progress,
+                            on_posicion_done=_on_pos_done,
+                            aryve_user=aryve_user,
+                            aryve_pass=aryve_pass,
+                        )
+                    )
             await crear_usuario(body.usuario, extra=res.get("usuario"))
             _set_job_state(
                 job_id,
@@ -235,11 +276,18 @@ async def post_crear_usuario_aryve(
             _set_job_state(job_id, "running", pct, msg)
 
         try:
-            res = await run_playwright_coro(
-                lambda: ejecutar_alta_usuario_playwright(
-                    body.model_dump(), _progress, aryve_user=aryve_user, aryve_pass=aryve_pass
+            puesto_cfg = await _cargar_plantilla_puesto(body.posicion)
+            try:
+                res = await ejecutar_alta_usuario_http(
+                    body.model_dump(), puesto_cfg, _progress, aryve_user=aryve_user, aryve_pass=aryve_pass
                 )
-            )
+            except Exception as http_exc:
+                print(f"[CrearUsuarioAryve] Fallback a Playwright por HTTP error: {http_exc}")
+                res = await run_playwright_coro(
+                    lambda: ejecutar_alta_usuario_playwright(
+                        body.model_dump(), _progress, aryve_user=aryve_user, aryve_pass=aryve_pass
+                    )
+                )
             await crear_usuario(body, extra=res)
             _set_job_state(job_id, "done", 100, "Usuario creado en Aryve y Firestore.", result=res)
         except Exception as exc:
@@ -268,7 +316,13 @@ async def post_crear_completo_aryve(
             prev_res = (_ARYVE_JOB_STATES.get(job_id) or {}).get("result")
             _set_job_state(job_id, "running", pct, msg, result=prev_res)
 
+        pos_done_flag = False
+
         async def _on_pos_done(_pos_res: dict[str, Any]) -> None:
+            nonlocal pos_done_flag
+            if pos_done_flag:
+                return
+            pos_done_flag = True
             await crear_posicion(body.posicion)
             _set_job_state(
                 job_id,
@@ -279,16 +333,39 @@ async def post_crear_completo_aryve(
             )
 
         try:
-            res = await run_playwright_coro(
-                lambda: ejecutar_alta_completa_playwright(
+            puesto_nom = str(body.usuario.posicion or body.posicion.nombre or "").strip().upper()
+            puesto_cfg = await _cargar_plantilla_puesto(puesto_nom)
+            try:
+                res = await ejecutar_alta_completa_http(
                     body.posicion.model_dump(),
                     body.usuario.model_dump(),
+                    puesto_cfg,
                     _progress,
                     on_posicion_done=_on_pos_done,
                     aryve_user=aryve_user,
                     aryve_pass=aryve_pass,
                 )
-            )
+            except Exception as http_exc:
+                print(f"[CrearCompletoAryve] Fallback a Playwright por HTTP error: {http_exc}")
+                if pos_done_flag:
+                    usr_datos = {**body.usuario.model_dump(), "posicion": puesto_nom}
+                    usr_res = await run_playwright_coro(
+                        lambda: ejecutar_alta_usuario_playwright(
+                            usr_datos, _progress, aryve_user=aryve_user, aryve_pass=aryve_pass
+                        )
+                    )
+                    res = {"posicion": {"clave": body.posicion.clave, "nombre": body.posicion.nombre}, "usuario": usr_res}
+                else:
+                    res = await run_playwright_coro(
+                        lambda: ejecutar_alta_completa_playwright(
+                            body.posicion.model_dump(),
+                            body.usuario.model_dump(),
+                            _progress,
+                            on_posicion_done=_on_pos_done,
+                            aryve_user=aryve_user,
+                            aryve_pass=aryve_pass,
+                        )
+                    )
             await crear_usuario(body.usuario, extra=res.get("usuario"))
             _set_job_state(
                 job_id,
@@ -368,15 +445,27 @@ async def post_asignar_clasificadores_aryve(
             _set_job_state(job_id, "running", pct, msg)
 
         try:
-            res = await run_playwright_coro(
-                lambda: ejecutar_asignacion_clasificadores_playwright(
+            puesto_cfg = await _cargar_plantilla_puesto(body.puesto)
+            try:
+                res = await ejecutar_asignacion_clasificadores_http(
                     body.id_aryve,
                     body.puesto,
+                    puesto_cfg,
                     _progress,
                     aryve_user=aryve_user,
                     aryve_pass=aryve_pass,
                 )
-            )
+            except Exception as http_exc:
+                print(f"[AsignarClasificadores] Fallback a Playwright por HTTP error: {http_exc}")
+                res = await run_playwright_coro(
+                    lambda: ejecutar_asignacion_clasificadores_playwright(
+                        body.id_aryve,
+                        body.puesto,
+                        _progress,
+                        aryve_user=aryve_user,
+                        aryve_pass=aryve_pass,
+                    )
+                )
             _set_job_state(
                 job_id,
                 "done",
