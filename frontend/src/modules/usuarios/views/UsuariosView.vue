@@ -1,21 +1,15 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted } from 'vue'
+import { FolderPlus, Search, Tag, User, UserPlus } from 'lucide-vue-next'
 import BuscadorUsuariosCard from '../components/BuscadorUsuariosCard.vue'
 import ClasificadoresUsuarioCard from '../components/ClasificadoresUsuarioCard.vue'
 import CreacionUsuariosCard from '../components/CreacionUsuariosCard.vue'
 import DetalleUsuarioCard from '../components/DetalleUsuarioCard.vue'
+import MobileCollapse from '../components/MobileCollapse.vue'
 import PosicionUsuariosCard from '../components/PosicionUsuariosCard.vue'
 import { useUsuariosStore } from '../store'
 
 const store = useUsuariosStore()
-const mobileTab = ref<'todo' | 'crear' | 'posicion' | 'buscar'>('todo')
-
-const mobileTabs: Array<{ id: 'todo' | 'crear' | 'posicion' | 'buscar'; label: string }> = [
-  { id: 'todo', label: 'Todo' },
-  { id: 'buscar', label: 'Buscar' },
-  { id: 'crear', label: 'Crear' },
-  { id: 'posicion', label: 'Posición' },
-]
 
 onMounted(() => {
   store.loadPosiciones()
@@ -24,51 +18,40 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <!-- Selector rápido en móvil/tablet -->
-    <div class="xl:hidden flex items-center gap-1.5 p-1 rounded-2xl bg-slate-100/90 border border-slate-200/80">
-      <button
-        v-for="tab in mobileTabs"
-        :key="tab.id"
-        type="button"
-        class="flex-1 rounded-xl py-2 px-2.5 text-xs font-bold transition-all cursor-pointer"
-        :class="
-          mobileTab === tab.id
-            ? 'bg-white text-indigo-700 shadow-xs border border-slate-200/70'
-            : 'text-slate-500 hover:text-slate-800'
-        "
-        @click="mobileTab = tab.id"
-      >
-        {{ tab.label }}
-      </button>
-    </div>
-
+  <div class="space-y-3 xl:space-y-4">
     <!-- Fila 1: Creación de Usuarios y Posición de Usuarios -->
-    <div
-      v-show="mobileTab === 'todo' || mobileTab === 'crear' || mobileTab === 'posicion'"
-      class="grid grid-cols-1 xl:grid-cols-2 gap-4 sm:gap-5 items-stretch"
-    >
-      <div v-show="mobileTab === 'todo' || mobileTab === 'crear'">
+    <!-- En móvil/tablet cada tarjeta es un menú desplegable; en escritorio se ve igual que siempre -->
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-3 sm:gap-4 xl:gap-5 items-stretch">
+      <MobileCollapse title="Creación de usuarios" :icon="UserPlus">
         <CreacionUsuariosCard />
-      </div>
-      <div v-show="mobileTab === 'todo' || mobileTab === 'posicion'">
+      </MobileCollapse>
+
+      <MobileCollapse
+        title="Posición de usuarios"
+        :icon="FolderPlus"
+        :hint="store.posiciones.length ? `${store.posiciones.length}` : ''"
+      >
         <PosicionUsuariosCard />
-      </div>
+      </MobileCollapse>
     </div>
 
     <!-- Fila 2: Buscador, Detalle (misma altura) y Clasificadores debajo del buscador -->
-    <div
-      v-show="mobileTab === 'todo' || mobileTab === 'buscar'"
-      class="grid grid-cols-1 xl:grid-cols-2 gap-4 sm:gap-5 items-stretch"
-    >
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-3 sm:gap-4 xl:gap-5 items-stretch">
       <div class="order-1 xl:order-none xl:col-start-1 xl:row-start-1">
-        <BuscadorUsuariosCard />
+        <MobileCollapse title="Buscar usuario" :icon="Search">
+          <BuscadorUsuariosCard />
+        </MobileCollapse>
       </div>
       <div class="order-2 xl:order-none xl:col-start-2 xl:row-start-1">
-        <DetalleUsuarioCard />
+        <MobileCollapse title="Información del usuario" :icon="User">
+          <DetalleUsuarioCard />
+        </MobileCollapse>
       </div>
       <div class="order-3 xl:order-none xl:col-start-1 xl:row-start-2">
-        <ClasificadoresUsuarioCard />
+        <!-- Icono de etiqueta: abre/cierra la tarjeta de clasificadores -->
+        <MobileCollapse title="Clasificadores" :icon="Tag" compact>
+          <ClasificadoresUsuarioCard />
+        </MobileCollapse>
       </div>
     </div>
   </div>
