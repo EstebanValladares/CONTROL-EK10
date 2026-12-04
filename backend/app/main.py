@@ -10,6 +10,7 @@ from app.api.v1 import health, jobs
 from app.core.config import get_settings
 from app.core.sqlite_store import init_sqlite_schema
 from app.modules.login.router import router as login_router
+from app.modules.proyectos.router import router as proyectos_router
 from app.modules.usuarios.router import router as usuarios_router
 
 settings = get_settings()
@@ -67,4 +68,5 @@ app.add_middleware(
 app.include_router(health.router, prefix="/api/v1")
 app.include_router(jobs.router, prefix="/api/v1")
 app.include_router(login_router, prefix="/api/v1")
+app.include_router(proyectos_router, prefix="/api/v1")
 app.include_router(usuarios_router, prefix="/api/v1")

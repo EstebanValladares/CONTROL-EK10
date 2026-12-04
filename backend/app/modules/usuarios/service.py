@@ -224,6 +224,44 @@ async def crear_posicion(data: PosicionCreateRequest) -> PosicionOut:
     return posicion
 
 
+async def obtener_siguiente_consecutivo_rapido() -> dict[str, str]:
+    """Lee SOLO 1 documento (POSICIONES/META_CONSECUTIVO) para sincronizar consecutivo entre usuarios."""
+    global _cache_max_numero
+
+    def _read_meta() -> int:
+        try:
+            db = FirebaseClient.get_db()
+            if db is None:
+                return 0
+            snap = db.collection(COLECCION_POSICIONES).document("META_CONSECUTIVO").get(timeout=6.0)
+            FirebaseClient.clear_quota_exceeded()
+            if snap.exists:
+                d = snap.to_dict() or {}
+                return max(
+                    int(d.get("max_numero") or 0),
+                    _extraer_num_pos(str(d.get("ultima_clave") or "")),
+                )
+        except Exception as exc:
+            FirebaseClient.mark_quota_exceeded(exc)
+        return 0
+
+    meta_num = await asyncio.to_thread(_read_meta)
+    if meta_num > _cache_max_numero:
+        _cache_max_numero = meta_num
+        if _cache_posiciones:
+            _escribir_json_cache(
+                CACHE_POSICIONES_FILE,
+                {
+                    "max_numero": _cache_max_numero,
+                    "posiciones": [p.model_dump() for p in _cache_posiciones.values()],
+                },
+            )
+
+    lista = list(_cache_posiciones.values())
+    ultima, siguiente = _calcular_claves_pos(lista, _cache_max_numero)
+    return {"ultima_clave": ultima, "siguiente_clave": siguiente}
+
+
 def _upsert_usuarios_sqlite(registros: list[tuple[str, dict[str, Any]]]) -> int:
     init_sqlite_schema()
     rows = [

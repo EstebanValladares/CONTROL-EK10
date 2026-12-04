@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Bot, Eraser, FolderPlus, RefreshCw, User } from 'lucide-vue-next'
 import { useUsuariosStore } from '../store'
 
@@ -79,6 +79,32 @@ async function handleCrearPosicion() {
     }
   }
 }
+
+let pollTimer: number | null = null
+
+function handleFocusSync() {
+  if (document.visibilityState === 'visible') {
+    store.refreshSiguienteSilencioso()
+  }
+}
+
+onMounted(() => {
+  store.refreshSiguienteSilencioso()
+  window.addEventListener('focus', handleFocusSync)
+  pollTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      store.refreshSiguienteSilencioso()
+    }
+  }, 45_000)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', handleFocusSync)
+  if (pollTimer !== null) {
+    window.clearInterval(pollTimer)
+    pollTimer = null
+  }
+})
 </script>
 
 <template>

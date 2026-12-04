@@ -23,7 +23,7 @@ const router = useRouter()
 
 const items: DockItem[] = [
   { id: 'usuarios', nombre: 'Usuarios', routeName: 'usuarios', tileClass: 'tile-usuarios', icon: Users },
-  { id: 'proyectos', nombre: 'Proyectos', routeName: 'proyectos', tileClass: 'tile-proyectos', icon: FolderKanban },
+  { id: 'proyectos', nombre: 'Reporte de Insumos', routeName: 'proyectos', tileClass: 'tile-proyectos', icon: FolderKanban },
   { id: 'proveedores', nombre: 'Proveedores', routeName: 'proveedores', tileClass: 'tile-proveedores', icon: Building2 },
   { id: 'obras', nombre: 'Obras', routeName: 'obras', tileClass: 'tile-obras', icon: HardHat },
   { id: 'ek9_ek10', nombre: 'EK9 - EK10', routeName: 'ek9_ek10', tileClass: 'tile-ek9_ek10', icon: ArrowLeftRight },

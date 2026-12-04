@@ -20,3 +20,5 @@ frontend/dist/
 
 # Lanzador solo para desarrollo local en Windows
 iniciar_local.bat
+
+.firebase/

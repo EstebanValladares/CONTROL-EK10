@@ -152,6 +152,14 @@ export async function recalcularPosiciones(): Promise<PosicionesResponse> {
   return (await res.json()) as PosicionesResponse
 }
 
+export async function fetchSiguientePosicion(): Promise<{ ultima_clave: string; siguiente_clave: string }> {
+  const res = await fetch(`${API_BASE}/usuarios/posiciones/siguiente`, {
+    credentials: 'include',
+  })
+  if (!res.ok) throw new Error(`Error consultando consecutivo (${res.status})`)
+  return (await res.json()) as { ultima_clave: string; siguiente_clave: string }
+}
+
 export async function createPosicion(payload: PosicionCreatePayload): Promise<Posicion> {
   const res = await fetch(`${API_BASE}/usuarios/posiciones`, {
     method: 'POST',

@@ -6,6 +6,7 @@ import {
   createUsuario,
   createUsuarioAryve,
   fetchPosiciones,
+  fetchSiguientePosicion,
   fetchUsuarios,
   recalcularPosiciones,
   subscribeCrearAryve,
@@ -103,6 +104,20 @@ export const useUsuariosStore = defineStore('usuarios', () => {
       return data.siguiente_clave
     } finally {
       loadingPosiciones.value = false
+    }
+  }
+
+  async function refreshSiguienteSilencioso() {
+    try {
+      const data = await fetchSiguientePosicion()
+      const prevSiguiente = siguienteClave.value
+      ultimaClave.value = data.ultima_clave
+      siguienteClave.value = data.siguiente_clave
+      if (!draftPosicion.clave.trim() || draftPosicion.clave === prevSiguiente) {
+        draftPosicion.clave = data.siguiente_clave
+      }
+    } catch {
+      // Silencioso en segundo plano
     }
   }
 
@@ -302,6 +317,7 @@ export const useUsuariosStore = defineStore('usuarios', () => {
     asignarPadreDesdePosicion,
     loadPosiciones,
     syncSiguientePosicion,
+    refreshSiguienteSilencioso,
     addPosicion,
     loadUsuarios,
     addUsuario,

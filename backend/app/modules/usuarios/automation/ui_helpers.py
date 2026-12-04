@@ -7,16 +7,18 @@ from app.modules.usuarios.automation.selectores import ARYVE_BASE_URL, SELECTORE
 
 
 async def iniciar_sesion_aryve(page: Page, usuario: str, password: str) -> None:
-    """Inicia sesión en Aryve en modo headless."""
-    await page.goto(ARYVE_BASE_URL, wait_until="domcontentloaded", timeout=25_000)
-    await page.locator(f"#{SELECTORES['login_user_id']}").wait_for(state="visible", timeout=15_000)
-    await page.fill(f"#{SELECTORES['login_user_id']}", usuario)
+    """Inicia sesión en Aryve en modo headless (optimizado para VM e2-micro)."""
+    await page.goto(ARYVE_BASE_URL, wait_until="domcontentloaded", timeout=45_000)
+    user_inp = page.locator(f"#{SELECTORES['login_user_id']}")
+    await user_inp.wait_for(state="visible", timeout=25_000)
+    await user_inp.fill(usuario)
     await page.fill(f"#{SELECTORES['login_pass_id']}", password)
     await page.click(f"#{SELECTORES['login_submit_id']}")
-    await page.wait_for_load_state("networkidle", timeout=20_000)
-    await asyncio.sleep(1.0)
-    await page.reload(wait_until="domcontentloaded", timeout=20_000)
-    await asyncio.sleep(1.0)
+    try:
+        await user_inp.wait_for(state="hidden", timeout=35_000)
+    except Exception:
+        pass
+    await asyncio.sleep(2.0)
 
 
 async def seleccionar_opcion_select2(

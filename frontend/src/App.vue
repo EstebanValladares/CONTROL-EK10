@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { AlertTriangle, Cloud, KeyRound, RefreshCw, User, X } from 'lucide-vue-next'
+import ConsultasFlotantesLauncher from '@/core/components/ConsultasFlotantesLauncher.vue'
 import DockNav from '@/core/components/DockNav.vue'
 import { useAuthStore } from '@/modules/login/store'
 import { useUsuariosStore } from '@/modules/usuarios/store'
@@ -104,22 +105,8 @@ async function handleLogout() {
     <!-- Barra única moderna -->
     <header class="sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
       <div class="max-w-[1680px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
-        <!-- Izquierda: Marca compacta -->
-        <div class="flex items-center gap-2 shrink-0">
-          <div
-            class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-xs"
-          >
-            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 2L2 7l10 5 10-5-10-5zm0 7.5L2 14.5l10 5 10-5-10-5zm0 5L2 19.5l10 5 10-5-10-5z" />
-            </svg>
-          </div>
-          <div class="flex items-center gap-2">
-            <span class="text-sm font-bold tracking-tight text-slate-900">EK10</span>
-            <span class="hidden sm:inline-block text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-              Operaciones
-            </span>
-          </div>
-        </div>
+        <!-- Izquierda: Marca interactiva con menú Vision Glass -->
+        <ConsultasFlotantesLauncher />
 
         <!-- Centro: Dock de íconos pastel (desktop/tablet) -->
         <div class="hidden md:flex">

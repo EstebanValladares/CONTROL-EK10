@@ -30,6 +30,7 @@ from app.modules.usuarios.service import (
     crear_usuario,
     listar_posiciones,
     listar_usuarios,
+    obtener_siguiente_consecutivo_rapido,
     recalcular_posiciones_en_vivo,
     sincronizar_usuarios_aryve,
 )
@@ -67,6 +68,12 @@ async def get_posiciones(forzar: bool = Query(default=False)) -> PosicionesListR
 @router.post("/posiciones", response_model=PosicionOut, status_code=status.HTTP_201_CREATED)
 async def post_posicion(body: PosicionCreateRequest) -> PosicionOut:
     return await crear_posicion(body)
+
+
+@router.get("/posiciones/siguiente")
+async def get_siguiente_posicion() -> dict[str, str]:
+    """Consulta silenciosa de 1 sola lectura (META_CONSECUTIVO) para sincronizar entre compañeros."""
+    return await obtener_siguiente_consecutivo_rapido()
 
 
 @router.post("/posiciones/recalcular", response_model=PosicionesListResponse)
