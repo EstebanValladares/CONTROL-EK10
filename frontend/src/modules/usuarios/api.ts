@@ -177,6 +177,39 @@ export async function fetchSiguientePosicion(): Promise<{ ultima_clave: string; 
   return (await res.json()) as { ultima_clave: string; siguiente_clave: string }
 }
 
+export interface ClasificadoresPlantilla {
+  puesto: string
+  area: string
+  total: number
+  resumen: Record<string, number>
+}
+
+export async function fetchClasificadoresPuesto(puesto: string, forzar = false): Promise<ClasificadoresPlantilla> {
+  const qs = new URLSearchParams({ puesto, forzar: String(forzar) })
+  const res = await fetch(`${API_BASE}/usuarios/posiciones/clasificadores?${qs.toString()}`, {
+    credentials: 'include',
+  })
+  if (!res.ok) throw new Error(`Error consultando clasificadores (${res.status})`)
+  return (await res.json()) as ClasificadoresPlantilla
+}
+
+export async function asignarClasificadoresAryve(
+  idAryve: string,
+  puesto: string,
+): Promise<{ job_id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/usuarios/clasificadores/asignar-aryve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ id_aryve: idAryve, puesto }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Error iniciando clasificadores (${res.status})`)
+  }
+  return (await res.json()) as { job_id: string; status: string }
+}
+
 export async function createPosicion(payload: PosicionCreatePayload): Promise<Posicion> {
   const res = await fetch(`${API_BASE}/usuarios/posiciones`, {
     method: 'POST',

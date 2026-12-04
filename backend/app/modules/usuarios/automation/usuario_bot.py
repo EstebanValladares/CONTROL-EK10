@@ -51,11 +51,16 @@ def _extraer_padres_e_hijos(clasificadores: dict[str, Any]) -> list[tuple[str, l
     return pares
 
 
-async def _cargar_plantilla_puesto(puesto_nombre: str) -> dict[str, Any]:
-    """Lee la plantilla del puesto (Área, Niveles, Grupos, Clasificadores) desde Firestore."""
+_PLANTILLA_PUESTO_CACHE: dict[str, dict[str, Any]] = {}
+
+
+async def _cargar_plantilla_puesto(puesto_nombre: str, forzar: bool = False) -> dict[str, Any]:
+    """Lee la plantilla del puesto (Área, Niveles, Grupos, Clasificadores) con caché en memoria."""
     nombre_upper = (puesto_nombre or "").strip().upper()
     if not nombre_upper:
         return {}
+    if not forzar and nombre_upper in _PLANTILLA_PUESTO_CACHE:
+        return _PLANTILLA_PUESTO_CACHE[nombre_upper]
 
     def _fetch() -> dict[str, Any]:
         try:
@@ -68,7 +73,10 @@ async def _cargar_plantilla_puesto(puesto_nombre: str) -> dict[str, Any]:
             print(f"[UsuarioBot] Aviso leyendo plantilla de Firestore (posible 429): {exc}")
             return {}
 
-    return await asyncio.to_thread(_fetch)
+    res = await asyncio.to_thread(_fetch)
+    if res:
+        _PLANTILLA_PUESTO_CACHE[nombre_upper] = res
+    return res
 
 
 def _es_clasificador_omitido(nombre_padre: str) -> bool:
@@ -382,6 +390,70 @@ async def ejecutar_alta_completa_playwright(
 
                 usr_res = await llenar_y_guardar_usuario(page, usr_datos, puesto_cfg, on_progress)
                 return {"posicion": pos_res, "usuario": usr_res}
+            finally:
+                await context.close()
+                await browser.close()
+
+
+async def ejecutar_asignacion_clasificadores_playwright(
+    id_aryve: str,
+    puesto: str,
+    on_progress: ProgressCallback,
+    aryve_user: str = "",
+    aryve_pass: str = "",
+) -> dict[str, Any]:
+    """Abre el perfil del usuario existente (#id_aryve), entra en Edición y asigna clasificadores."""
+    if not aryve_user or not aryve_pass:
+        aryve_user, aryve_pass = get_aryve_credentials()
+    if not aryve_user or not aryve_pass:
+        raise RuntimeError("Faltan credenciales de Aryve (configúralas en tu perfil o en .env).")
+
+    uid_clean = str(id_aryve or "").strip()
+    puesto_nom = str(puesto or "").strip().upper()
+    if not uid_clean or uid_clean in ("0", "None", "N/D"):
+        raise RuntimeError("El usuario seleccionado no tiene un ID de Aryve válido.")
+
+    puesto_cfg = await _cargar_plantilla_puesto(puesto_nom)
+    clasificadores = puesto_cfg.get("clasificadores") or {}
+    if not isinstance(clasificadores, dict) or not clasificadores:
+        raise RuntimeError(f"El puesto '{puesto_nom}' no tiene clasificadores configurados en Firestore.")
+
+    url_perfil = f"https://suite.ekloud.net:1445/Aryve/#/kontrol/usuarios/{uid_clean}"
+
+    async with _PLAYWRIGHT_SEMAPHORE:
+        await on_progress(10, "Iniciando navegador Playwright...")
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(
+                headless=True,
+                args=["--disable-dev-shm-usage", "--no-sandbox"],
+            )
+            context = await browser.new_context(
+                ignore_https_errors=True,
+                viewport={"width": 1440, "height": 900},
+            )
+            page = await context.new_page()
+
+            try:
+                await on_progress(25, "Iniciando sesión en Aryve...")
+                await iniciar_sesion_aryve(page, aryve_user, aryve_pass)
+
+                await on_progress(42, f"Abriendo perfil #{uid_clean}...")
+                await page.goto(url_perfil, wait_until="domcontentloaded", timeout=60_000)
+                btn_editar = page.locator(
+                    "xpath=//button[contains(@class,'btn-editar') or contains(@title,'Editar')]"
+                ).first
+                await btn_editar.wait_for(state="visible", timeout=45_000)
+                await btn_editar.click(timeout=10_000)
+                await asyncio.sleep(1.0)
+
+                await on_progress(60, "Asignando clasificadores del puesto...")
+                await _asignar_clasificadores(page, clasificadores)
+
+                await on_progress(92, "Guardando cambios en Aryve...")
+                await click_guardar_aryve(page)
+                await asyncio.sleep(2.5)
+
+                return {"id_aryve": uid_clean, "puesto": puesto_nom}
             finally:
                 await context.close()
                 await browser.close()

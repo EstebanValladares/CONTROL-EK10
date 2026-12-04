@@ -14,11 +14,15 @@ from app.modules.login.service import (
 )
 from app.modules.usuarios.automation.posicion_bot import ejecutar_alta_posicion_playwright
 from app.modules.usuarios.automation.usuario_bot import (
+    _cargar_plantilla_puesto,
     ejecutar_alta_completa_playwright,
     ejecutar_alta_usuario_playwright,
+    ejecutar_asignacion_clasificadores_playwright,
 )
 from app.modules.usuarios.schemas import (
     AltaCompletaRequest,
+    AsignarClasificadoresRequest,
+    ClasificadoresPlantillaResponse,
     CrearAryveJobResponse,
     PosicionCreateRequest,
     PosicionOut,
@@ -305,6 +309,85 @@ async def post_crear_completo_aryve(
                 result=prev_res,
                 error=err_detail,
             )
+
+    asyncio.create_task(_runner())
+    return CrearAryveJobResponse(job_id=job_id, status="queued")
+
+
+@router.get("/posiciones/clasificadores", response_model=ClasificadoresPlantillaResponse)
+async def get_clasificadores_puesto(
+    puesto: str = Query(..., min_length=1, max_length=150),
+    forzar: bool = Query(default=False),
+) -> ClasificadoresPlantillaResponse:
+    """Devuelve el resumen de clasificadores de un puesto (cacheado en memoria)."""
+    cfg = await _cargar_plantilla_puesto(puesto, forzar=forzar)
+    area = str(cfg.get("area_organizacion") or cfg.get("area") or "").strip().upper()
+    resumen_raw = cfg.get("resumen_clasificadores_por_abuelo")
+    resumen: dict[str, int] = {}
+
+    if isinstance(resumen_raw, dict) and resumen_raw:
+        for k, v in resumen_raw.items():
+            try:
+                resumen[str(k)] = int(v)
+            except (TypeError, ValueError):
+                pass
+    else:
+        clasif = cfg.get("clasificadores") or {}
+        if isinstance(clasif, dict):
+            for k, v in clasif.items():
+                if isinstance(v, dict):
+                    resumen[str(k)] = sum(len(x) if isinstance(x, list) else 1 for x in v.values())
+                elif isinstance(v, list):
+                    resumen[str(k)] = len(v)
+                elif v:
+                    resumen[str(k)] = 1
+
+    total = int(cfg.get("total_clasificadores") or sum(resumen.values()))
+    return ClasificadoresPlantillaResponse(
+        puesto=puesto.strip().upper(),
+        area=area,
+        total=total,
+        resumen=resumen,
+    )
+
+
+@router.post("/clasificadores/asignar-aryve", response_model=CrearAryveJobResponse, status_code=status.HTTP_202_ACCEPTED)
+async def post_asignar_clasificadores_aryve(
+    body: AsignarClasificadoresRequest,
+    authorization: str | None = Header(default=None),
+    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+) -> CrearAryveJobResponse:
+    """Asigna clasificadores del puesto a un usuario existente en Aryve en segundo plano."""
+    uid = extract_uid_from_request(authorization, session_cookie)
+    aryve_user, aryve_pass = await get_user_aryve_credentials(uid)
+    job_id = str(uuid.uuid4())
+    _set_job_state(job_id, "queued", 0, "En cola para asignar clasificadores...")
+
+    async def _runner() -> None:
+        async def _progress(pct: int, msg: str) -> None:
+            _set_job_state(job_id, "running", pct, msg)
+
+        try:
+            res = await run_playwright_coro(
+                lambda: ejecutar_asignacion_clasificadores_playwright(
+                    body.id_aryve,
+                    body.puesto,
+                    _progress,
+                    aryve_user=aryve_user,
+                    aryve_pass=aryve_pass,
+                )
+            )
+            _set_job_state(
+                job_id,
+                "done",
+                100,
+                f"Clasificadores asignados a #{body.id_aryve}.",
+                result=res,
+            )
+        except Exception as exc:
+            err_detail = str(exc) or exc.__class__.__name__
+            print(f"[AsignarClasificadores] Error: {err_detail}")
+            _set_job_state(job_id, "error", 100, "Error asignando clasificadores", error=err_detail)
 
     asyncio.create_task(_runner())
     return CrearAryveJobResponse(job_id=job_id, status="queued")

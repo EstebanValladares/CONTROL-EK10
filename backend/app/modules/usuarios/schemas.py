@@ -37,6 +37,18 @@ class AltaCompletaRequest(BaseModel):
     usuario: UsuarioCreateRequest
 
 
+class ClasificadoresPlantillaResponse(BaseModel):
+    puesto: str
+    area: str = ""
+    total: int = 0
+    resumen: dict[str, int] = {}
+
+
+class AsignarClasificadoresRequest(BaseModel):
+    id_aryve: str = Field(..., min_length=1, max_length=30)
+    puesto: str = Field(..., min_length=2, max_length=150)
+
+
 class UsuarioUpdateRequest(BaseModel):
     nombres: str | None = None
     apellidos: str | None = None

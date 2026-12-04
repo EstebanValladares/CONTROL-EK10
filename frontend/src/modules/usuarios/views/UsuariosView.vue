@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import BuscadorUsuariosCard from '../components/BuscadorUsuariosCard.vue'
+import ClasificadoresUsuarioCard from '../components/ClasificadoresUsuarioCard.vue'
 import CreacionUsuariosCard from '../components/CreacionUsuariosCard.vue'
 import DetalleUsuarioCard from '../components/DetalleUsuarioCard.vue'
 import PosicionUsuariosCard from '../components/PosicionUsuariosCard.vue'
@@ -55,13 +56,20 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- Fila 2: Buscador y Detalle del Usuario -->
+    <!-- Fila 2: Buscador, Detalle y Clasificadores (en móvil Clasificadores queda abajo) -->
     <div
       v-show="mobileTab === 'todo' || mobileTab === 'buscar'"
-      class="grid grid-cols-1 xl:grid-cols-2 gap-4 sm:gap-5 items-stretch"
+      class="grid grid-cols-1 xl:grid-cols-2 gap-4 sm:gap-5 items-start"
     >
-      <BuscadorUsuariosCard />
-      <DetalleUsuarioCard />
+      <div class="order-1 xl:order-none xl:col-start-1 xl:row-start-1">
+        <BuscadorUsuariosCard />
+      </div>
+      <div class="order-2 xl:order-none xl:col-start-2 xl:row-start-1 xl:row-span-2">
+        <DetalleUsuarioCard />
+      </div>
+      <div class="order-3 xl:order-none xl:col-start-1 xl:row-start-2">
+        <ClasificadoresUsuarioCard />
+      </div>
     </div>
   </div>
 </template>
