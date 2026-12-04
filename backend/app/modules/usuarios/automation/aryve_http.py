@@ -46,44 +46,40 @@ def _slim(obj: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 def _slim_clasificador_item(c: dict[str, Any]) -> dict[str, Any]:
-    return {
+    """Solo campos planos requeridos por el modelo C# para no exceder MaxJsonDeserializerMembers (1000)."""
+    out: dict[str, Any] = {
         "ID": c.get("ID", -1),
         "IdEntidad": c.get("IdEntidad", -1),
         "ClaveEntidad": c.get("ClaveEntidad", "USUARIOS"),
         "IdTipoClasificador": c.get("IdTipoClasificador"),
-        "TipoClasificador": _slim(c.get("TipoClasificador")),
         "IdClasificador": c.get("IdClasificador"),
-        "Clasificador": _slim(c.get("Clasificador")),
         "IdEstatus": c.get("IdEstatus", _ESTATUS_ACTIVO["ID"]),
-        "Estatus": _slim(c.get("Estatus")) or _ESTATUS_ACTIVO,
         "Estado": c.get("Estado", 1),
     }
+    return {k: v for k, v in out.items() if v is not None}
 
 
 def _slim_nivel_item(n: dict[str, Any]) -> dict[str, Any]:
-    return {
+    out = {
         "ID": n.get("ID", -1),
         "IdCompania": n.get("IdCompania"),
-        "Compania": _slim(n.get("Compania")),
         "IdNivel": n.get("IdNivel"),
-        "Nivel": _slim(n.get("Nivel")),
         "IdEstatus": n.get("IdEstatus", _ESTATUS_ACTIVO["ID"]),
-        "Estatus": _slim(n.get("Estatus")) or _ESTATUS_ACTIVO,
         "Estado": n.get("Estado", 1),
         "Version": n.get("Version"),
     }
+    return {k: v for k, v in out.items() if v is not None}
 
 
 def _slim_grupo_item(g: dict[str, Any]) -> dict[str, Any]:
-    return {
+    out = {
         "ID": g.get("ID", -1),
         "IdGrupo": g.get("IdGrupo"),
-        "Grupo": _slim(g.get("Grupo")),
         "IdEstatus": g.get("IdEstatus", _ESTATUS_ACTIVO["ID"]),
-        "Estatus": _slim(g.get("Estatus")) or _ESTATUS_ACTIVO,
         "Estado": g.get("Estado", 1),
         "Version": g.get("Version"),
     }
+    return {k: v for k, v in out.items() if v is not None}
 
 
 def _match_item(items: list[dict[str, Any]], target: str, keys: tuple[str, ...] = ("Nombre", "Clave")) -> dict[str, Any] | None:
@@ -355,11 +351,8 @@ async def _construir_clasificadores_payload(
                     "IdEntidad": -1,
                     "ClaveEntidad": "USUARIOS",
                     "IdTipoClasificador": id_tipo,
-                    "TipoClasificador": _slim(tipo_obj),
                     "IdClasificador": id_hijo,
-                    "Clasificador": _slim(hijo_obj),
                     "IdEstatus": _ESTATUS_ACTIVO["ID"],
-                    "Estatus": _ESTATUS_ACTIVO,
                     "Estado": 1,
                 }
             )
@@ -443,10 +436,7 @@ async def _crear_usuario_en_sesion(
                 {
                     "ID": -1,
                     "IdCompania": comp_obj["ID"],
-                    "Compania": _slim(comp_obj),
                     "IdNivel": niv_obj["ID"],
-                    "Nivel": _slim(niv_obj),
-                    "Estatus": _ESTATUS_ACTIVO,
                     "IdEstatus": _ESTATUS_ACTIVO["ID"],
                     "Estado": 1,
                 }
@@ -463,8 +453,6 @@ async def _crear_usuario_en_sesion(
                 {
                     "ID": -1,
                     "IdGrupo": grp_obj["ID"],
-                    "Grupo": _slim(grp_obj),
-                    "Estatus": _ESTATUS_ACTIVO,
                     "IdEstatus": _ESTATUS_ACTIVO["ID"],
                     "Estado": 1,
                 }
@@ -643,16 +631,17 @@ async def ejecutar_asignacion_clasificadores_http(
                 f"Ninguno de los clasificadores del puesto existe disponible en Aryve para #{uid_clean}."
             )
 
-        usuario["Posicion"] = _slim(usuario.get("Posicion"))
-        usuario["AreaOrganizacion"] = _slim(usuario.get("AreaOrganizacion"))
-        usuario["TimeZone"] = _slim(usuario.get("TimeZone"))
-        usuario["Idioma"] = _slim(usuario.get("Idioma"))
-        usuario["Niveles"] = [_slim_nivel_item(n) for n in (niveles if isinstance(niveles, list) else []) if isinstance(n, dict)]
-        usuario["Grupos"] = [_slim_grupo_item(g) for g in (grupos if isinstance(grupos, list) else []) if isinstance(g, dict)]
-        usuario["Clasificadores"] = [_slim_clasificador_item(c) for c in combinados if isinstance(c, dict)]
+        usuario_slim = {k: v for k, v in usuario.items() if v is not None}
+        usuario_slim["Posicion"] = _slim(usuario.get("Posicion"))
+        usuario_slim["AreaOrganizacion"] = _slim(usuario.get("AreaOrganizacion"))
+        usuario_slim["TimeZone"] = _slim(usuario.get("TimeZone"))
+        usuario_slim["Idioma"] = _slim(usuario.get("Idioma"))
+        usuario_slim["Niveles"] = [_slim_nivel_item(n) for n in (niveles if isinstance(niveles, list) else []) if isinstance(n, dict)]
+        usuario_slim["Grupos"] = [_slim_grupo_item(g) for g in (grupos if isinstance(grupos, list) else []) if isinstance(g, dict)]
+        usuario_slim["Clasificadores"] = [_slim_clasificador_item(c) for c in combinados if isinstance(c, dict)]
 
         await on_progress(85, f"Guardando {len(combinados)} clasificadores en Aryve (HTTP)...")
-        await api.put_json("base/kontrol/usuarios/save", usuario)
+        await api.put_json("base/kontrol/usuarios/save", usuario_slim)
 
         return {
             "id_aryve": uid_clean,
