@@ -103,9 +103,9 @@ async function handleLogout() {
   <div v-else class="min-h-screen flex flex-col bg-white text-slate-900">
     <!-- Barra única moderna -->
     <header class="sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
-      <div class="max-w-[1680px] mx-auto px-6 h-16 flex items-center justify-between gap-4">
+      <div class="max-w-[1680px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
         <!-- Izquierda: Marca compacta -->
-        <div class="flex items-center gap-2.5 shrink-0">
+        <div class="flex items-center gap-2 shrink-0">
           <div
             class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-xs"
           >
@@ -113,32 +113,34 @@ async function handleLogout() {
               <path d="M12 2L2 7l10 5 10-5-10-5zm0 7.5L2 14.5l10 5 10-5-10-5zm0 5L2 19.5l10 5 10-5-10-5z" />
             </svg>
           </div>
-          <div class="hidden sm:flex items-center gap-2">
+          <div class="flex items-center gap-2">
             <span class="text-sm font-bold tracking-tight text-slate-900">EK10</span>
-            <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+            <span class="hidden sm:inline-block text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
               Operaciones
             </span>
           </div>
         </div>
 
-        <!-- Centro: Dock de íconos pastel -->
-        <DockNav />
+        <!-- Centro: Dock de íconos pastel (desktop/tablet) -->
+        <div class="hidden md:flex">
+          <DockNav />
+        </div>
 
         <!-- Derecha: Usuario + Botón Monito/Nube (Sync Aryve -> Firestore) + Salir -->
-        <div class="flex items-center gap-2.5 shrink-0">
+        <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0 min-w-0">
           <button
             v-if="auth.user"
             type="button"
             title="Configurar mi cuenta personal de Aryve para auditoría"
-            class="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50/70 hover:bg-indigo-50 hover:border-indigo-200 px-3 py-1 text-xs text-slate-600 transition-colors cursor-pointer mr-1"
+            class="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50/70 hover:bg-indigo-50 hover:border-indigo-200 px-2.5 sm:px-3 py-1 text-xs text-slate-600 transition-colors cursor-pointer max-w-[140px] sm:max-w-none"
             @click="openAryveModal"
           >
             <span
-              class="w-1.5 h-1.5 rounded-full"
+              class="w-1.5 h-1.5 rounded-full shrink-0"
               :class="auth.user.has_aryve_credentials ? 'bg-emerald-500' : 'bg-amber-400'"
             />
-            <span class="font-medium text-slate-700">{{ auth.user.nombre }}</span>
-            <KeyRound :size="12" class="text-slate-400" />
+            <span class="font-medium text-slate-700 truncate">{{ auth.user.nombre }}</span>
+            <KeyRound :size="12" class="text-slate-400 shrink-0" />
           </button>
 
           <span
@@ -177,7 +179,8 @@ async function handleLogout() {
 
           <button
             type="button"
-            class="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition-colors cursor-pointer"
+            title="Cerrar sesión"
+            class="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 sm:px-3.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition-colors cursor-pointer"
             @click="handleLogout"
           >
             <svg
@@ -193,15 +196,20 @@ async function handleLogout() {
                 d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9"
               />
             </svg>
-            Salir
+            <span class="hidden sm:inline">Salir</span>
           </button>
         </div>
       </div>
     </header>
 
-    <main class="flex-1 max-w-[1680px] w-full mx-auto px-6 py-6">
+    <main class="flex-1 max-w-[1680px] w-full mx-auto px-3 py-3 sm:px-6 sm:py-6 pb-24 md:pb-6">
       <RouterView />
     </main>
+
+    <!-- Dock inferior flotante en móvil -->
+    <div class="md:hidden fixed bottom-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-1.5rem)]">
+      <DockNav />
+    </div>
 
     <!-- Modal: Cuenta personal de Aryve -->
     <div

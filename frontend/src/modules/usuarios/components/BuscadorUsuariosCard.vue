@@ -71,7 +71,7 @@ function selectUser(user: Usuario) {
     </div>
 
     <!-- Lista con scroll -->
-    <div class="h-[225px] overflow-y-auto pr-1 space-y-1.5">
+    <div class="max-h-[340px] xl:h-[225px] overflow-y-auto pr-1 space-y-1.5">
       <button
         v-for="(u, idx) in filteredUsuarios"
         :key="u.id"
