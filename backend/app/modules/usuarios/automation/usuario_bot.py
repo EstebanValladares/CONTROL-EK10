@@ -34,9 +34,21 @@ def _es_puesto_comisionable_ventas(puesto_nombre: str) -> bool:
     return any(clave in p for clave in ("ASESOR DE VENT", "LIDER DE VENT", "GERENTE DE VENT"))
 
 
-def _es_clasificador_omitido(nombre_padre: str) -> bool:
-    texto = str(nombre_padre or "").strip().upper()
-    return any(pat in texto for pat in PATRONES_CLASIFICADORES_OMITIDOS)
+def _extraer_padres_e_hijos(clasificadores: dict[str, Any]) -> list[tuple[str, list[str]]]:
+    """Desenrolla clasificadores anidados (abuelo -> padre -> hijos) en pares (padre, hijos)."""
+    pares: list[tuple[str, list[str]]] = []
+    for k, v in clasificadores.items():
+        if _es_clasificador_omitido(k):
+            continue
+        if isinstance(v, dict):
+            pares.extend(_extraer_padres_e_hijos(v))
+        elif isinstance(v, list):
+            limpios = [str(x).strip() for x in v if str(x).strip()]
+            if limpios:
+                pares.append((str(k).strip(), limpios))
+        elif v:
+            pares.append((str(k).strip(), [str(v).strip()]))
+    return pares
 
 
 async def _cargar_plantilla_puesto(puesto_nombre: str) -> dict[str, Any]:
@@ -59,40 +71,87 @@ async def _cargar_plantilla_puesto(puesto_nombre: str) -> dict[str, Any]:
     return await asyncio.to_thread(_fetch)
 
 
+def _es_clasificador_omitido(nombre_padre: str) -> bool:
+    texto = str(nombre_padre or "").strip().upper()
+    return any(pat in texto for pat in PATRONES_CLASIFICADORES_OMITIDOS)
+
+
 async def _configurar_agente_comisionable(page: Page) -> None:
-    """Para puestos de Ventas: activa COMISIONABLE en Información de Agente."""
+    """Para puestos de Ventas: activa COMISIONABLE en Información de Agente y regresa con btn-cancelar."""
     try:
         btn_agente = page.locator(
-            "xpath=//button[@aria-label='Información de Agente' or contains(.,'Información de Agente')]"
+            "xpath=//button[@aria-label='Información de Agente' or contains(.,'Información de Agente') or contains(@title,'Información de Agente')]"
         ).first
-        await btn_agente.click(timeout=4_000)
-        await page.wait_for_url("**/agentes**", timeout=10_000)
-        await asyncio.sleep(0.4)
+        await btn_agente.click(timeout=10_000)
+        await page.wait_for_url("**/agentes**", timeout=20_000)
+        await asyncio.sleep(0.6)
 
         btn_editar = page.locator(
             "xpath=//button[contains(@class,'btn-editar') or contains(@title,'Editar')]"
         ).first
-        await btn_editar.click(timeout=8_000)
-        await asyncio.sleep(0.4)
+        await btn_editar.click(timeout=12_000)
+        await asyncio.sleep(0.5)
 
         chk = page.locator(
             "xpath=//input[@type='checkbox' and (contains(translate(@id,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'comisionable') or contains(translate(@name,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'comisionable'))]"
         ).first
-        if await chk.count() > 0 and not await chk.is_checked():
-            await chk.click()
+        if await chk.count() == 0:
+            chk_clicked = await page.evaluate(
+                """() => {
+                    const els = document.querySelectorAll('label, span, div, td');
+                    for (const el of els) {
+                        if ((el.innerText || '').trim().toUpperCase() === 'COMISIONABLE') {
+                            let p = el.parentElement;
+                            for (let d = 0; d < 4 && p; d++) {
+                                const c = p.querySelector('input[type="checkbox"]');
+                                if (c) {
+                                    if (!c.checked) c.click();
+                                    return true;
+                                }
+                                p = p.parentElement;
+                            }
+                        }
+                    }
+                    return false;
+                }"""
+            )
+            print("[UsuarioBot] COMISIONABLE via texto:", chk_clicked)
+        elif not await chk.is_checked():
+            try:
+                await chk.click(timeout=4_000)
+            except Exception:
+                await chk.evaluate("el => el.click()")
 
-        btn_guardar = page.locator(
-            "xpath=//button[contains(@class,'btn-guardar') or contains(@title,'Guardar')]"
+        await asyncio.sleep(0.3)
+        await click_guardar_aryve(page)
+        try:
+            await page.locator("xpath=//button[contains(@class,'btn-editar') or contains(@title,'Editar')]").first.wait_for(
+                state="visible", timeout=15_000
+            )
+        except Exception:
+            await asyncio.sleep(1.5)
+
+        btn_regresar = page.locator(
+            "xpath=//button[contains(@class,'btn-cancelar') and (@aria-label='Regresar' or @data-tip='Regresar' or @title='Regresar')] | //button[contains(@class,'btn-cancelar')]"
         ).first
-        if await btn_guardar.count() > 0:
-            await btn_guardar.click()
-            await asyncio.sleep(1.0)
+        if await btn_regresar.count() > 0:
+            await btn_regresar.scroll_into_view_if_needed(timeout=4_000)
+            try:
+                await btn_regresar.click(timeout=6_000)
+            except Exception:
+                await btn_regresar.evaluate("el => el.click()")
+            await page.wait_for_url("**/usuarios/id**", timeout=20_000)
+            await page.locator(f"#{SELECTORES['nombre']}").wait_for(state="visible", timeout=20_000)
+            return
 
-        await page.goto(ARYVE_NUEVO_USUARIO_URL, wait_until="domcontentloaded", timeout=15_000)
-        await page.locator(f"#{SELECTORES['nombre']}").wait_for(state="visible", timeout=10_000)
-    except Exception:
         if "/usuarios/id" not in page.url:
-            await page.goto(ARYVE_NUEVO_USUARIO_URL, wait_until="domcontentloaded", timeout=15_000)
+            await page.goto(ARYVE_NUEVO_USUARIO_URL, wait_until="domcontentloaded", timeout=30_000)
+            await page.locator(f"#{SELECTORES['nombre']}").wait_for(state="visible", timeout=20_000)
+    except Exception as exc:
+        print(f"[UsuarioBot] Aviso en _configurar_agente_comisionable: {exc}")
+        if "/usuarios/id" not in page.url:
+            await page.goto(ARYVE_NUEVO_USUARIO_URL, wait_until="domcontentloaded", timeout=30_000)
+            await page.locator(f"#{SELECTORES['nombre']}").wait_for(state="visible", timeout=20_000)
 
 
 async def _asignar_niveles(page: Page, compania: str, nivel: str) -> None:
@@ -118,22 +177,22 @@ async def _asignar_grupos(page: Page, grupo: str) -> None:
 async def _asignar_clasificadores(page: Page, clasificadores: dict[str, Any]) -> None:
     if not isinstance(clasificadores, dict):
         return
-    for nombre_padre, hijos_raw in clasificadores.items():
+    pares = _extraer_padres_e_hijos(clasificadores)
+    for nombre_padre, hijos in pares:
         if _es_clasificador_omitido(nombre_padre):
             continue
         if not await abrir_panel(page, "CLASIFICADORES"):
             continue
         ok_tipo = await seleccionar_opcion_select2(
-            page, SELECTORES["caja_tipo_clasificador"], str(nombre_padre)
+            page, SELECTORES["caja_tipo_clasificador"], nombre_padre
         )
         if not ok_tipo:
             await cancelar_y_cerrar_panel(page, "CLASIFICADORES")
             continue
 
         await asyncio.sleep(0.4)
-        hijos = hijos_raw if isinstance(hijos_raw, list) else [hijos_raw]
         for h in hijos:
-            await buscar_y_marcar_clasificador_hijo(page, str(h))
+            await buscar_y_marcar_clasificador_hijo(page, h)
 
         await guardar_y_cerrar_panel(
             page, "CLASIFICADORES", SELECTORES["btn_guardar_clasificadores"]

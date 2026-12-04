@@ -239,14 +239,15 @@ def _panel_locator(page: Page, nombre_seccion: str):
 async def abrir_panel(page: Page, nombre_seccion: str) -> bool:
     panel = _panel_locator(page, nombre_seccion)
     try:
-        clases = await panel.get_attribute("class", timeout=4_000) or ""
+        clases = await panel.get_attribute("class", timeout=10_000) or ""
         if "panel-edit" in clases:
             return True
         btn_agregar = panel.locator(
             "xpath=.//div[contains(@class,'actions') or contains(@class,'tools')]//button[@title='Agregar' or contains(@class,'btn-ico-ek') or .//i[contains(@class,'plus')]]"
         ).first
-        await btn_agregar.click(timeout=4_000)
-        await asyncio.sleep(0.3)
+        await btn_agregar.scroll_into_view_if_needed(timeout=4_000)
+        await btn_agregar.click(timeout=10_000)
+        await asyncio.sleep(0.4)
         return True
     except Exception:
         return False
