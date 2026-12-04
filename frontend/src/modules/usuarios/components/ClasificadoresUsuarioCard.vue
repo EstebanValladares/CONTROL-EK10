@@ -83,7 +83,7 @@ async function iniciarAsignacion() {
   <section class="rounded-2xl border border-slate-200 bg-white shadow-sm p-4 space-y-3">
     <!-- Encabezado compacto -->
     <div class="flex items-center justify-between gap-2">
-      <div class="flex items-center gap-2.5 min-w-0">
+      <div class="flex items-center gap-2.5 min-w-0" data-mc-hide>
         <div class="w-8 h-8 rounded-full bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
           <Tag :size="15" />
         </div>

@@ -111,7 +111,7 @@ onBeforeUnmount(() => {
   <section class="h-full flex flex-col rounded-2xl border border-slate-200 bg-white shadow-sm p-4 gap-3.5">
     <!-- Header de tarjeta con botones arriba -->
     <div class="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-100 pb-3">
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-3" data-mc-hide>
         <div
           class="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-xs shrink-0"
         >
