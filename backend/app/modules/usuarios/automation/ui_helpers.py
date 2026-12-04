@@ -81,15 +81,22 @@ async def seleccionar_opcion_select2(
         ).first
         if await search.count() > 0 and await search.is_visible():
             await search.fill(texto, timeout=3_000)
-            await asyncio.sleep(0.6)
+            await asyncio.sleep(0.5)
 
         opciones = page.locator(
             "xpath=//li[contains(@class,'select2-results__option') and not(@role='group') and not(contains(@class,'loading')) and not(contains(@class,'select2-results__message'))]"
         )
-        for _ in range(10):
-            if await opciones.count() > 0:
-                break
-            await asyncio.sleep(0.2)
+        sin_resultados = page.locator(
+            "xpath=//li[contains(@class,'select2-results__message') and not(contains(@class,'loading'))]"
+        )
+        cargando = page.locator("xpath=//li[contains(@class,'loading-results')]")
+        for _ in range(32):
+            if await cargando.count() == 0:
+                if await opciones.count() > 0:
+                    break
+                if await sin_resultados.count() > 0 and await sin_resultados.first.is_visible():
+                    break
+            await asyncio.sleep(0.25)
         texts = await opciones.all_inner_texts()
         target_up = _norm_texto(texto)
         target_na = _norm_sin_acentos(texto)
@@ -114,10 +121,10 @@ async def seleccionar_opcion_select2(
 
         if best_idx >= 0:
             try:
-                await opciones.nth(best_idx).click(timeout=3_000)
+                await opciones.nth(best_idx).click(timeout=4_000, no_wait_after=True)
             except Exception:
                 await opciones.nth(best_idx).evaluate("el => el.click()")
-            await asyncio.sleep(0.3)
+            await asyncio.sleep(0.45)
             return True
 
         await _cerrar_select2_abiertos(page)
@@ -278,28 +285,29 @@ def _panel_locator(page: Page, nombre_seccion: str):
 
 
 async def abrir_panel(page: Page, nombre_seccion: str) -> bool:
-    panel = _panel_locator(page, nombre_seccion)
-    try:
-        clases = await panel.get_attribute("class", timeout=10_000) or ""
-        if "panel-edit" in clases:
-            return True
-        btn_agregar = panel.locator(
-            "xpath=.//div[contains(@class,'actions') or contains(@class,'tools')]//button[@title='Agregar' or contains(@class,'btn-ico-ek') or .//i[contains(@class,'plus')]]"
-        ).first
-        await btn_agregar.scroll_into_view_if_needed(timeout=4_000)
+    for _intento in range(3):
+        panel = _panel_locator(page, nombre_seccion)
         try:
-            await btn_agregar.click(timeout=6_000)
-        except Exception:
-            await btn_agregar.evaluate("el => el.click()")
-        for _ in range(30):
-            await asyncio.sleep(0.15)
-            clases_act = await _panel_locator(page, nombre_seccion).get_attribute("class") or ""
-            if "panel-edit" in clases_act:
-                await asyncio.sleep(0.2)
+            clases = await panel.get_attribute("class", timeout=10_000) or ""
+            if "panel-edit" in clases:
                 return True
-        return True
-    except Exception:
-        return False
+            btn_agregar = panel.locator(
+                "xpath=.//div[contains(@class,'actions') or contains(@class,'tools')]//button[@title='Agregar' or contains(@class,'btn-ico-ek') or .//i[contains(@class,'plus')]]"
+            ).first
+            await btn_agregar.evaluate("el => el.scrollIntoView({block: 'center'})")
+            try:
+                await btn_agregar.click(timeout=5_000, no_wait_after=True)
+            except Exception:
+                await btn_agregar.evaluate("el => el.click()")
+            for _ in range(25):
+                await asyncio.sleep(0.2)
+                clases_act = await _panel_locator(page, nombre_seccion).get_attribute("class") or ""
+                if "panel-edit" in clases_act:
+                    await asyncio.sleep(0.25)
+                    return True
+        except Exception:
+            await asyncio.sleep(0.4)
+    return False
 
 
 async def cancelar_y_cerrar_panel(page: Page, nombre_seccion: str) -> None:
@@ -330,7 +338,7 @@ async def guardar_y_cerrar_panel(page: Page, nombre_seccion: str, btn_id: str) -
             if await btn_loc.count() > 0:
                 try:
                     await btn_loc.evaluate("el => el.scrollIntoView({block: 'center'})")
-                    await btn_loc.click(timeout=2_500)
+                    await btn_loc.click(timeout=4_000, no_wait_after=True)
                 except Exception:
                     await btn_loc.evaluate("el => el.click()")
                 clicked = True
@@ -341,14 +349,15 @@ async def guardar_y_cerrar_panel(page: Page, nombre_seccion: str, btn_id: str) -
                 "xpath=.//button[contains(@id,'saveButtonKey') or contains(@title,'Guardar') or .//i[contains(@class,'check')]]"
             ).first
             try:
-                await btn.click(timeout=2_500)
+                await btn.click(timeout=4_000, no_wait_after=True)
             except Exception:
                 await btn.evaluate("el => el.click()")
 
-        for _ in range(40):
-            await asyncio.sleep(0.15)
+        for _ in range(60):
+            await asyncio.sleep(0.25)
             clases = await _panel_locator(page, nombre_seccion).get_attribute("class") or ""
             if "panel-view" in clases and "panel-edit" not in clases:
+                await asyncio.sleep(0.2)
                 return True
     except Exception:
         pass
@@ -381,20 +390,23 @@ async def marcar_clasificadores_hijos_lote(page: Page, hijos: list[str]) -> int:
         return 0
 
     panel = _panel_locator(page, "CLASIFICADORES")
-    # Esperar hasta 3s a que carguen filas o aparezca "Sin datos" (.dx-datagrid-nodata)
+    # Dar margen inicial para que DevExtreme dispare el recargado AJAX tras elegir TipoClasificador
+    await asyncio.sleep(0.5)
     tiene_filas = False
-    for _ in range(15):
-        if await panel.locator("tr.dx-data-row").count() > 0:
+    loadpanel = panel.locator(".dx-loadpanel-content")
+    nodata = panel.locator(".dx-datagrid-nodata")
+    for step in range(40):
+        cargando_grid = await loadpanel.count() > 0 and await loadpanel.first.is_visible()
+        if not cargando_grid and await panel.locator("tr.dx-data-row").count() > 0:
             tiene_filas = True
             break
-        nodata = panel.locator(".dx-datagrid-nodata")
-        if await nodata.count() > 0 and await nodata.first.is_visible():
+        if step >= 6 and not cargando_grid and await nodata.count() > 0 and await nodata.first.is_visible():
             break
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.25)
 
     if not tiene_filas:
         return 0
-    await asyncio.sleep(0.15)
+    await asyncio.sleep(0.2)
 
     js_mark_batch = """(el, targets) => {
         const norm = (s) => (s || '').replace(/\\s+/g, ' ').trim().toUpperCase();
@@ -467,28 +479,62 @@ async def buscar_y_marcar_clasificador_hijo(page: Page, clave_hijo: str) -> bool
 async def click_guardar_aryve(page: Page) -> None:
     """Localiza y presiona el botón global Guardar (Alt+G / btn-editing) de la barra superior de Aryve."""
     selectors = [
-        "button.btn-editing[aria-label*='Guardar']",
-        "button.btn-editing[data-tip*='Guardar']",
+        "button.btn-editing[aria-label*='Guardar']:not([id*='saveButtonKey'])",
+        "button.btn-editing[data-tip*='Guardar']:not([id*='saveButtonKey'])",
+        "button.btn-editing[title*='Guardar']:not([id*='saveButtonKey'])",
+        "button.btn-editing[data-original-title*='Guardar']:not([id*='saveButtonKey'])",
         "div.page-bar-button button:has(i.icon-cloud-upload)",
-        "button:has(i.icon-cloud-upload)",
+        "div.page-bar-button a:has(i.icon-cloud-upload)",
+        "button:has(i.icon-cloud-upload):not([id*='saveButtonKey'])",
+        "a:has(i.icon-cloud-upload)",
+        "button.btn-guardar:not([id*='saveButtonKey']), a.btn-guardar",
         "button[aria-label*='Guardar']:not([id*='saveButtonKey'])",
         "button[data-tip*='Guardar']:not([id*='saveButtonKey'])",
         "button[title*='Guardar']:not([id*='saveButtonKey'])",
+        "button[data-original-title*='Guardar']:not([id*='saveButtonKey'])",
+        "button:has(i.fa-save):not([id*='saveButtonKey'])",
+        "button:has(i.fa-floppy-o):not([id*='saveButtonKey'])",
     ]
-    targets = [page, *page.frames]
-    for scope in targets:
-        for sel in selectors:
-            loc = scope.locator(sel).first
-            try:
-                if await loc.count() > 0:
-                    await loc.wait_for(state="visible", timeout=3_000)
-                    await loc.scroll_into_view_if_needed(timeout=2_000)
+    url_antes = page.url
+    era_nuevo = "id?nuevo" in url_antes
+
+    for _ in range(30):
+        if era_nuevo and "id?nuevo" not in page.url and re.search(r"/\d+\b", page.url):
+            return
+
+        targets = [page, *page.frames]
+        for scope in targets:
+            for sel in selectors:
+                loc = scope.locator(sel)
+                try:
+                    count = await loc.count()
+                except Exception:
+                    continue
+                for idx in range(count):
+                    el = loc.nth(idx)
                     try:
-                        await loc.click(timeout=4_000)
+                        if not await el.is_visible():
+                            continue
+                        await el.scroll_into_view_if_needed(timeout=2_000)
+                        try:
+                            await el.click(timeout=5_000, no_wait_after=True)
+                            return
+                        except Exception:
+                            if era_nuevo and "id?nuevo" not in page.url:
+                                return
+                            try:
+                                if await el.count() > 0:
+                                    await el.evaluate("node => node.click()")
+                                    return
+                            except Exception:
+                                if era_nuevo and "id?nuevo" not in page.url:
+                                    return
+                                continue
                     except Exception:
-                        await loc.evaluate("el => el.click()")
-                    return
-            except Exception:
-                continue
+                        continue
+        await asyncio.sleep(0.5)
+
+    if era_nuevo and "id?nuevo" not in page.url and re.search(r"/\d+\b", page.url):
+        return
 
     raise RuntimeError(f"No se encontró el botón Guardar en Aryve (URL: {page.url}).")

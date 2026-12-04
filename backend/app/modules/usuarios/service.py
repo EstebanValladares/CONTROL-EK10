@@ -433,7 +433,7 @@ async def crear_usuario(
     doc_id = sanitizar_doc_id(id_aryve or correo_clean)
     entorno = "PROD" if data.guardar_produccion else "DEV"
     ahora = time.strftime("%Y-%m-%d %H:%M:%S")
-    clave = str(extra.get("clave") or (correo_clean.split("@")[0] if "@" in correo_clean else correo_clean)).strip()
+    clave = str(extra.get("clave") or correo_clean).strip()
 
     payload = {
         "id_aryve": id_aryve,

@@ -104,21 +104,30 @@ def _es_clasificador_omitido(nombre_padre: str) -> bool:
     return any(pat in texto for pat in PATRONES_CLASIFICADORES_OMITIDOS)
 
 
-async def _configurar_agente_comisionable(page: Page) -> None:
-    """Para puestos de Ventas: activa COMISIONABLE en Información de Agente y regresa con btn-cancelar."""
+async def _configurar_agente_comisionable(page: Page, id_aryve: str) -> None:
+    """Para puestos de Ventas: sobre el usuario ya guardado (#id_aryve), activa COMISIONABLE en Información de Agente."""
+    uid = str(id_aryve or "").strip()
+    if not uid:
+        return
     try:
+        url_usr = f"https://suite.ekloud.net:1445/Aryve/#/kontrol/usuarios/{uid}"
+        if f"/usuarios/{uid}" not in page.url or "/agentes/" in page.url:
+            await page.goto(url_usr, wait_until="domcontentloaded", timeout=60_000)
+
         btn_agente = page.locator(
             "xpath=//button[@aria-label='Información de Agente' or contains(.,'Información de Agente') or contains(@title,'Información de Agente')]"
         ).first
-        await btn_agente.click(timeout=10_000)
-        await page.wait_for_url("**/agentes**", timeout=20_000)
-        await asyncio.sleep(0.6)
+        await btn_agente.wait_for(state="visible", timeout=30_000)
+        await btn_agente.click(timeout=10_000, no_wait_after=True)
+        await page.wait_for_url(f"**/agentes/{uid}**", timeout=30_000)
+        await asyncio.sleep(0.8)
 
         btn_editar = page.locator(
             "xpath=//button[contains(@class,'btn-editar') or contains(@title,'Editar')]"
         ).first
-        await btn_editar.click(timeout=12_000)
-        await asyncio.sleep(0.5)
+        await btn_editar.wait_for(state="visible", timeout=25_000)
+        await btn_editar.click(timeout=10_000, no_wait_after=True)
+        await asyncio.sleep(0.8)
 
         chk = page.locator(
             "xpath=//input[@type='checkbox' and (contains(translate(@id,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'comisionable') or contains(translate(@name,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'comisionable'))]"
@@ -150,36 +159,14 @@ async def _configurar_agente_comisionable(page: Page) -> None:
             except Exception:
                 await chk.evaluate("el => el.click()")
 
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(0.4)
         await click_guardar_aryve(page)
         try:
-            await page.locator("xpath=//button[contains(@class,'btn-editar') or contains(@title,'Editar')]").first.wait_for(
-                state="visible", timeout=15_000
-            )
+            await btn_editar.wait_for(state="visible", timeout=20_000)
         except Exception:
             await asyncio.sleep(1.5)
-
-        btn_regresar = page.locator(
-            "xpath=//button[contains(@class,'btn-cancelar') and (@aria-label='Regresar' or @data-tip='Regresar' or @title='Regresar')] | //button[contains(@class,'btn-cancelar')]"
-        ).first
-        if await btn_regresar.count() > 0:
-            await btn_regresar.scroll_into_view_if_needed(timeout=4_000)
-            try:
-                await btn_regresar.click(timeout=6_000)
-            except Exception:
-                await btn_regresar.evaluate("el => el.click()")
-            await page.wait_for_url("**/usuarios/id**", timeout=20_000)
-            await page.locator(f"#{SELECTORES['nombre']}").wait_for(state="visible", timeout=20_000)
-            return
-
-        if "/usuarios/id" not in page.url:
-            await page.goto(ARYVE_NUEVO_USUARIO_URL, wait_until="domcontentloaded", timeout=30_000)
-            await page.locator(f"#{SELECTORES['nombre']}").wait_for(state="visible", timeout=20_000)
     except Exception as exc:
-        print(f"[UsuarioBot] Aviso en _configurar_agente_comisionable: {exc}")
-        if "/usuarios/id" not in page.url:
-            await page.goto(ARYVE_NUEVO_USUARIO_URL, wait_until="domcontentloaded", timeout=30_000)
-            await page.locator(f"#{SELECTORES['nombre']}").wait_for(state="visible", timeout=20_000)
+        print(f"[UsuarioBot] Aviso en _configurar_agente_comisionable(#{uid}): {exc}")
 
 
 async def _asignar_niveles(page: Page, compania: str, nivel: str) -> None:
@@ -275,13 +262,9 @@ async def llenar_y_guardar_usuario(
     await page.goto(ARYVE_NUEVO_USUARIO_URL, wait_until="domcontentloaded", timeout=60_000)
     await page.locator(f"#{SELECTORES['nombre']}").wait_for(state="visible", timeout=60_000)
 
-    if _es_puesto_comisionable_ventas(puesto_nom):
-        await on_progress(64, "Configurando agente comisionable...")
-        await _configurar_agente_comisionable(page)
-
-    await on_progress(70, "Llenando datos generales y posición...")
-    clave_usuario = correo_clave.split("@")[0] if "@" in correo_clave else correo_clave
-    email_usuario = correo_clave if "@" in correo_clave else f"{clave_usuario}@velas.com"
+    await on_progress(66, "Llenando datos generales y posición...")
+    clave_usuario = correo_clave
+    email_usuario = correo_clave if "@" in correo_clave else f"{correo_clave}@grupovelas.com"
     telefono_usuario = str(datos.get("telefono") or puesto_cfg.get("telefono") or "8100000000").strip()
     hoy_str = datetime.now().strftime("%d/%m/%Y")
     fin_str = "31/12/2099"
@@ -329,23 +312,35 @@ async def llenar_y_guardar_usuario(
         if isinstance(n, dict) and n.get("compania") and n.get("nivel"):
             await _asignar_niveles(page, n["compania"], n["nivel"])
 
-    for g in puesto_cfg.get("grupos") or []:
-        if g:
-            await _asignar_grupos(page, str(g))
+    grupos_lista = [str(g).strip() for g in (puesto_cfg.get("grupos") or []) if str(g).strip()]
+    for g in grupos_lista:
+        await _asignar_grupos(page, g)
+    if grupos_lista and await leer_contador_panel(page, "GRUPOS") == 0:
+        await asyncio.sleep(0.5)
+        for g in grupos_lista:
+            await _asignar_grupos(page, g)
 
     clasificadores = puesto_cfg.get("clasificadores") or {}
     if clasificadores:
-        await on_progress(86, "Asignando clasificadores del puesto...")
-        await _asignar_clasificadores(
-            page, clasificadores, on_progress=on_progress, base_pct=86, span_pct=8
+        await on_progress(84, "Asignando clasificadores del puesto...")
+        marcados_alta = await _asignar_clasificadores(
+            page, clasificadores, on_progress=on_progress, base_pct=84, span_pct=9
         )
+        if marcados_alta == 0 and await leer_contador_panel(page, "CLASIFICADORES") == 0:
+            await asyncio.sleep(0.5)
+            await _asignar_clasificadores(
+                page, clasificadores, on_progress=on_progress, base_pct=88, span_pct=5
+            )
+
+    for sec_pendiente in ("NIVELES ASIGNADOS", "GRUPOS", "CLASIFICADORES"):
+        await cancelar_y_cerrar_panel(page, sec_pendiente)
 
     url_final = page.url
     id_aryve_creado = ""
     if guardar_prod:
-        await on_progress(95, "Guardando usuario en Aryve...")
+        await on_progress(94, "Guardando usuario en Aryve...")
         await click_guardar_aryve(page)
-        for _ in range(40):
+        for _ in range(60):
             await asyncio.sleep(0.5)
             url_final = page.url
             m_id = re.search(r"(?:[?&]id=|/usuarios/)(\d+)", url_final)
@@ -353,6 +348,11 @@ async def llenar_y_guardar_usuario(
                 id_aryve_creado = m_id.group(1)
                 break
         await asyncio.sleep(1.0)
+
+        if id_aryve_creado and _es_puesto_comisionable_ventas(puesto_nom):
+            await on_progress(98, "Activando agente comisionable...")
+            await _configurar_agente_comisionable(page, id_aryve_creado)
+            url_final = f"https://suite.ekloud.net:1445/Aryve/#/kontrol/usuarios/{id_aryve_creado}"
 
     return {
         "id_aryve": id_aryve_creado,
