@@ -109,6 +109,22 @@ async def seleccionar_opcion_select2(
             if t == target_up or _norm_sin_acentos(raw_t) == target_na:
                 best_idx = idx
                 break
+        # 2da prioridad: coincidencia exacta del nombre quitando el badge de clave inicial (ej. "VENT VENTAS" == "VENTAS")
+        if best_idx == -1:
+            for idx, raw_t in enumerate(texts):
+                t = _norm_texto(raw_t)
+                if not t or "SELECCIONE" in t or "NO SE ENCONTRARON" in t or "BUSCANDO" in t:
+                    continue
+                partes_linea = [_norm_texto(p) for p in str(raw_t).splitlines() if _norm_texto(p)]
+                sin_prefijo = t.split(" ", 1)[1].strip() if " " in t else ""
+                sin_prefijo_na = _norm_sin_acentos(sin_prefijo)
+                if (
+                    target_up in partes_linea
+                    or sin_prefijo == target_up
+                    or (target_na and sin_prefijo_na == target_na)
+                ):
+                    best_idx = idx
+                    break
         if best_idx == -1:
             for idx, raw_t in enumerate(texts):
                 t = _norm_texto(raw_t)

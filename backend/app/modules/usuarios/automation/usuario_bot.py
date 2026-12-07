@@ -7,6 +7,7 @@ from playwright.async_api import Page, async_playwright
 
 from app.core.aryve_client import get_aryve_credentials
 from app.core.firebase_client import FirebaseClient, sanitizar_doc_id
+from app.modules.usuarios.automation.aryve_http import inferir_area_por_puesto
 from app.modules.usuarios.automation.selectores import (
     ARYVE_NUEVO_USUARIO_URL,
     PATRONES_CLASIFICADORES_OMITIDOS,
@@ -74,8 +75,22 @@ def _extraer_padres_e_hijos(clasificadores: dict[str, Any]) -> list[tuple[str, l
 _PLANTILLA_PUESTO_CACHE: dict[str, dict[str, Any]] = {}
 
 
+_FALLBACK_FAMILIA_PUESTO: tuple[tuple[str, str], ...] = (
+    ("ASESOR DE VENT", "ASESOR DE VENTA"),
+    ("BROKER", "BROKER QUERETARO"),
+    ("ASESOR CALL CENTER", "ASESOR CALL CENTER QUERETARO"),
+    ("LIDER CALL CENTER", "LIDER CALL CENTER TAMPICO"),
+    ("LIDER DE VENT", "LIDER DE VENTAS TAMPICO"),
+    ("GERENTE DE VENT", "GERENTE DE VENTAS TAMPICO"),
+    ("RESIDENTE DE OBRA", "RESIDENTE DE OBRA TAMPICO"),
+    ("AUXILIAR DE OBRA", "AUXILIAR DE OBRA"),
+    ("CONTRALOR DE OBRA", "CONTRALOR DE OBRA"),
+    ("ANALISTA DE TITULACION", "ANALISTA DE TITULACION TAMPICO"),
+)
+
+
 async def _cargar_plantilla_puesto(puesto_nombre: str, forzar: bool = False) -> dict[str, Any]:
-    """Lee la plantilla del puesto (Área, Niveles, Grupos, Clasificadores) con caché en memoria."""
+    """Lee la plantilla del puesto (Área, Niveles, Grupos, Clasificadores) con caché y herencia por familia."""
     nombre_upper = (puesto_nombre or "").strip().upper()
     if not nombre_upper:
         return {}
@@ -87,13 +102,32 @@ async def _cargar_plantilla_puesto(puesto_nombre: str, forzar: bool = False) -> 
             db = FirebaseClient.get_db()
             if db is None:
                 return {}
-            snap = db.collection("POSICIONES").document(sanitizar_doc_id(nombre_upper)).get(timeout=8.0)
-            return (snap.to_dict() or {}) if snap.exists else {}
+            col = db.collection("POSICIONES")
+            snap = col.document(sanitizar_doc_id(nombre_upper)).get(timeout=8.0)
+            datos = (snap.to_dict() or {}) if snap.exists else {}
+
+            # Si es una posición recién creada sin plantilla (sin niveles/grupos/área), heredar de su familia base
+            tiene_plantilla = bool(
+                datos.get("niveles_asignados") or datos.get("grupos") or datos.get("clasificadores")
+            )
+            if not tiene_plantilla:
+                for patron, doc_base in _FALLBACK_FAMILIA_PUESTO:
+                    if patron in nombre_upper and doc_base != nombre_upper:
+                        snap_base = col.document(sanitizar_doc_id(doc_base)).get(timeout=6.0)
+                        if snap_base.exists:
+                            base_dict = snap_base.to_dict() or {}
+                            datos = {**base_dict, **{k: v for k, v in datos.items() if v}}
+                        break
+            return datos
         except Exception as exc:
             print(f"[UsuarioBot] Aviso leyendo plantilla de Firestore (posible 429): {exc}")
             return {}
 
     res = await asyncio.to_thread(_fetch)
+    if not res.get("area_organizacion") and not res.get("area_clave"):
+        cve_inf, nom_inf = inferir_area_por_puesto(nombre_upper)
+        if cve_inf:
+            res = {**res, "area_clave": cve_inf, "area_organizacion": nom_inf}
     if res:
         _PLANTILLA_PUESTO_CACHE[nombre_upper] = res
     return res

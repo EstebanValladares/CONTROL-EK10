@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 import re
+import time
 import unicodedata
 import urllib.parse
 from datetime import datetime
@@ -19,7 +20,50 @@ _BASE_URL = ARYVE_BASE_URL.rstrip("/")
 _ESTATUS_ACTIVO = {"ID": 13, "Clave": "A", "Nombre": "Activo"}
 _ESTATUS_POS_DISPONIBLE = {"ID": 457, "Clave": "D", "Nombre": "Disponible"}
 _IDIOMA_ES_MX = {"ID": 384, "Clave": "es-MX", "Nombre": "Español (México)"}
+_TIMEZONE_DEFAULT_MX = {
+    "ID": 172,
+    "Clave": "Central Standard Time (Mexico)",
+    "Nombre": "(UTC-06:00) Guadalajara, Ciudad de México, Monterrey",
+}
 _PAIS_MX = {"ID": 1}
+
+# Cachés en memoria para respuesta sub-segundo sin re-descargar catálogos fijos en cada alta
+_COOKIE_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
+_COOKIE_TTL_SECONDS = 20 * 60.0  # 20 min (con auto-renovación transparente si expira antes)
+_CATALOG_CACHE: dict[str, tuple[float, Any]] = {}
+_CATALOG_TTL_SECONDS = 30 * 60.0  # 30 min para catálogos estáticos de Aryve
+
+# Reglas deterministas de Área Organizacional por familia de puesto (evita caer en ABASTECIMIENTOS)
+_REGLAS_AREA_POR_PUESTO: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    (("CALL CENTER",), "PROSPDIG", "CALL CENTER"),
+    (("LIDER DE VENT", "GERENTE DE VENT"), "LIDER", "LIDER DE VENTAS"),
+    (("CONTRALORIA COMERCIAL", "ADMINISTRADOR VENTAS"), "CONTVTAS", "CONTRALORÍA DE VENTAS - COBRANZA"),
+    (("ASESOR DE VENT", "ASESOR VENT", "BROKER"), "VENT", "VENTAS"),
+    (("POSTVENTA", "POSVENTA", "POST - VENT", "ENTREGAS"), "POST - VTS", "POST - VENTAS"),
+    (("TITULACION",), "TITU", "TITULACIÓN"),
+    (("CONTRALOR DE OBRA", "CONTROL DE OBRA"), "CONT DE OBRA", "CONTROL DE OBRA"),
+    (("RESIDENTE DE OBRA", "ENCARGADO DE OBRA"), "RESID", "RESIDENTE DE OBRA"),
+    (("GERENTE DE OBRA", "DIRECTOR DE PLAZA"), "GEREOBRA", "GERENTE DE OBRA"),
+    (("OBRA",), "OBRA", "OBRA"),
+    (("CAPTURISTA ALMACEN", "ALMACEN"), "ALMA", "ALMACEN"),
+    (("COMPRADOR", "ABASTECIMIENTO"), "ABAST", "ABASTECIMIENTOS"),
+    (("MARKETING", "MERCADOTECNIA", "ACCOUNT MANAGER"), "MARK", "MARKETING"),
+    (("CONTABILIDAD",), "CONTA", "CONTABILIDAD"),
+    (("PRESUPUESTO",), "COST Y PPTO", "COSTOS Y PRESPUESTOS"),
+    (("PROYECTO",), "PROY", "PROYECTOS"),
+    (("SISTEMAS", "ADMINISTRADOR ARYVE", "ADMINISTRADOR EK", "ANALISTA DE DATOS"), "SIST", "SISTEMAS"),
+)
+
+
+def inferir_area_por_puesto(puesto_nombre: str) -> tuple[str, str]:
+    """Devuelve (area_clave, area_organizacion) inferida del nombre del puesto si la plantilla no la trae."""
+    p = _norm(puesto_nombre)
+    if not p:
+        return ("", "")
+    for patrones, clave, nombre in _REGLAS_AREA_POR_PUESTO:
+        if any(pat in p for pat in patrones):
+            return (clave, nombre)
+    return ("", "")
 
 
 def _norm(val: str) -> str:
@@ -160,7 +204,7 @@ def _extraer_id_respuesta(data: Any) -> str:
 
 
 class AryveHttpSession:
-    """Sesión HTTP autenticada con cookies ASP.NET contra la API REST interna de Aryve."""
+    """Sesión HTTP autenticada con caché de cookie ASP.NET y auto-renovación transparente."""
 
     def __init__(self, aryve_user: str = "", aryve_pass: str = "") -> None:
         if not aryve_user or not aryve_pass:
@@ -176,16 +220,31 @@ class AryveHttpSession:
         }
         self.client: httpx.AsyncClient | None = None
 
-    async def __aenter__(self) -> "AryveHttpSession":
-        self.client = httpx.AsyncClient(verify=False, timeout=30.0, follow_redirects=True)
+    async def _login_fresco(self) -> None:
+        assert self.client is not None
+        self.client.cookies.clear()
         res = await self.client.post(
             f"{_BASE_URL}/kontrol/login/validate",
             data={"username": self._user, "password": self._pass, "returnUrl": "", "msj": ""},
             headers=self._headers,
         )
         if res.status_code != 200 or ".AspNet.ApplicationCookie" not in self.client.cookies:
-            await self.client.aclose()
             raise RuntimeError(f"Error autenticando en Aryve vía HTTP (status {res.status_code}).")
+        _COOKIE_CACHE[self._user] = (time.monotonic(), dict(self.client.cookies))
+
+    async def __aenter__(self) -> "AryveHttpSession":
+        self.client = httpx.AsyncClient(verify=False, timeout=30.0, follow_redirects=True)
+        cached = _COOKIE_CACHE.get(self._user)
+        if cached and (time.monotonic() - cached[0]) < _COOKIE_TTL_SECONDS:
+            for k, v in cached[1].items():
+                self.client.cookies.set(k, v)
+            return self
+        try:
+            await self._login_fresco()
+        except Exception:
+            await self.client.aclose()
+            self.client = None
+            raise
         return self
 
     async def __aexit__(self, *_args: Any) -> None:
@@ -193,21 +252,49 @@ class AryveHttpSession:
             await self.client.aclose()
             self.client = None
 
-    async def get_json(self, path: str) -> Any:
+    @staticmethod
+    def _requiere_relogin(res: httpx.Response) -> bool:
+        if res.status_code in (401, 403):
+            return True
+        ct = (res.headers.get("content-type") or "").lower()
+        if "text/html" in ct and ("login" in str(res.url).lower() or "username" in res.text[:1500].lower()):
+            return True
+        return False
+
+    async def get_json(self, path: str, use_cache: bool = False) -> Any:
+        if use_cache:
+            hit = _CATALOG_CACHE.get(path)
+            if hit and (time.monotonic() - hit[0]) < _CATALOG_TTL_SECONDS:
+                return hit[1]
         assert self.client is not None
-        res = await self.client.get(f"{_BASE_URL}/{path.lstrip('/')}", headers=self._headers)
+        url = f"{_BASE_URL}/{path.lstrip('/')}"
+        res = await self.client.get(url, headers=self._headers)
+        if self._requiere_relogin(res):
+            await self._login_fresco()
+            res = await self.client.get(url, headers=self._headers)
         res.raise_for_status()
-        return res.json()
+        data = res.json()
+        if use_cache:
+            _CATALOG_CACHE[path] = (time.monotonic(), data)
+        return data
 
     async def post_json(self, path: str, payload: dict[str, Any]) -> Any:
         assert self.client is not None
-        res = await self.client.post(f"{_BASE_URL}/{path.lstrip('/')}", json=payload, headers=self._headers)
+        url = f"{_BASE_URL}/{path.lstrip('/')}"
+        res = await self.client.post(url, json=payload, headers=self._headers)
+        if self._requiere_relogin(res):
+            await self._login_fresco()
+            res = await self.client.post(url, json=payload, headers=self._headers)
         res.raise_for_status()
         return res.json()
 
     async def put_json(self, path: str, payload: dict[str, Any]) -> Any:
         assert self.client is not None
-        res = await self.client.put(f"{_BASE_URL}/{path.lstrip('/')}", json=payload, headers=self._headers)
+        url = f"{_BASE_URL}/{path.lstrip('/')}"
+        res = await self.client.put(url, json=payload, headers=self._headers)
+        if self._requiere_relogin(res):
+            await self._login_fresco()
+            res = await self.client.put(url, json=payload, headers=self._headers)
         if res.status_code >= 400:
             raise RuntimeError(f"Aryve PUT {path} respondió HTTP {res.status_code}: {res.text[:300]}")
         return res.json() if res.text.strip() else {}
@@ -228,8 +315,14 @@ async def _crear_posicion_en_sesion(
         raise RuntimeError("Clave y Nombre de la posición son obligatorios.")
 
     await on_progress(30, f"Consultando catálogos para {clave}...")
-    cats_task = api.get_json(f"base/kontrol/categorias/all/{_enc({'activos': 1, 'PuestoActivo': 1})}")
-    padres_task = api.get_json(f"base/kontrol/Posiciones/Get/GetPosicionPadre/{_enc({'activos': 1, 'IdPosicion': 0})}")
+    cats_task = api.get_json(
+        f"base/kontrol/categorias/all/{_enc({'activos': 1, 'PuestoActivo': 1})}", use_cache=True
+    )
+    padres_task = (
+        api.get_json(f"base/kontrol/Posiciones/Get/GetPosicionPadre/{_enc({'activos': 1, 'IdPosicion': 0})}")
+        if padre
+        else asyncio.sleep(0, result=[])
+    )
     cats, padres = await asyncio.gather(cats_task, padres_task)
 
     cat_obj = _match_item(cats if isinstance(cats, list) else [], categoria) or _match_item(cats if isinstance(cats, list) else [], nombre)
@@ -323,7 +416,9 @@ async def _construir_clasificadores_payload(
     if not pares:
         return []
 
-    tipos = await api.get_json(f"base/kontrol/tiposClasificador/all/{_enc({'activos': 1})}")
+    tipos = await api.get_json(
+        f"base/kontrol/tiposClasificador/all/{_enc({'activos': 1})}", use_cache=True
+    )
     tipos_list = tipos if isinstance(tipos, list) else []
 
     tareas = []
@@ -337,7 +432,10 @@ async def _construir_clasificadores_payload(
             continue
         tipos_resueltos.append((tipo_obj, hijos))
         tareas.append(
-            api.get_json(f"base/kontrol/clasificadores/all/{_enc({'idTipoClasificador': int(id_tipo), 'activos': 1})}")
+            api.get_json(
+                f"base/kontrol/clasificadores/all/{_enc({'idTipoClasificador': int(id_tipo), 'activos': 1})}",
+                use_cache=True,
+            )
         )
 
     if not tareas:
@@ -406,39 +504,79 @@ async def _crear_usuario_en_sesion(
     hoy_iso = datetime.now().strftime("%Y-%m-%dT12:00:00")
     fin_iso = "2099-12-31T12:00:00"
     fin_str = "31/12/2099"
-    area_org = str(puesto_cfg.get("area_organizacion") or puesto_cfg.get("area") or "").strip()
-    tz_nom = str(puesto_cfg.get("time_zone") or "Guadalajara, Ciudad de México, Monterrey")
+    area_clave_cfg = str(puesto_cfg.get("area_clave") or "").strip()
+    area_org = str(
+        puesto_cfg.get("area_organizacion")
+        or puesto_cfg.get("area_organizacional")
+        or puesto_cfg.get("area")
+        or ""
+    ).strip()
+    if not area_clave_cfg and not area_org:
+        area_clave_cfg, area_org = inferir_area_por_puesto(puesto_nom)
+    elif not area_clave_cfg:
+        area_clave_inf, _ = inferir_area_por_puesto(puesto_nom)
+        if area_clave_inf and _norm(area_org) == "VENTAS" and area_clave_inf == "VENT":
+            area_clave_cfg = "VENT"
+
+    tz_nom = str(puesto_cfg.get("time_zone") or "").strip()
+    pos_id_directo = str(datos.get("posicion_id") or "").strip()
+    pos_cve_directa = str(datos.get("posicion_clave") or "").strip().upper()
+    tiene_pos_directa = bool(pos_id_directo.isdigit() and pos_cve_directa)
 
     await on_progress(65, "Cargando catálogos de usuario en Aryve (HTTP)...")
     (
         posiciones,
         areas,
         timezones,
-        idiomas,
         companias,
         niveles,
         grupos,
     ) = await asyncio.gather(
-        api.get_json(f"base/kontrol/Posiciones/Get/GetAllEstatusPosiciones/{_enc({'Usuarios': 1})}"),
-        api.get_json("catalogos/get(AREASORGANIZACION)"),
-        api.get_json("catalogos/get(TIMEZONE)"),
-        api.get_json("catalogos/get(IDIOMA)"),
-        api.get_json(f"base/kontrol/companias/all/{_enc({'activos': 1})}"),
-        api.get_json(f"base/kontrol/niveles/all/{_enc({'activos': 1})}"),
-        api.get_json(f"base/kontrol/gruposUsuario/all/{_enc({'activos': 1})}"),
+        asyncio.sleep(0, result=[])
+        if tiene_pos_directa
+        else api.get_json(f"base/kontrol/Posiciones/Get/GetAllEstatusPosiciones/{_enc({'Usuarios': 1})}"),
+        api.get_json("catalogos/get(AREASORGANIZACION)", use_cache=True),
+        asyncio.sleep(0, result=[]) if not tz_nom else api.get_json("catalogos/get(TIMEZONE)", use_cache=True),
+        api.get_json(f"base/kontrol/companias/all/{_enc({'activos': 1})}", use_cache=True),
+        api.get_json(f"base/kontrol/niveles/all/{_enc({'activos': 1})}", use_cache=True),
+        api.get_json(f"base/kontrol/gruposUsuario/all/{_enc({'activos': 1})}", use_cache=True),
     )
 
-    pos_obj = _seleccionar_posicion_disponible_lista(
-        posiciones if isinstance(posiciones, list) else [],
-        puesto_nom,
-        clave_preferida=str(datos.get("posicion_clave") or ""),
-        id_preferido=str(datos.get("posicion_id") or ""),
-    )
-    area_obj = _match_item(areas if isinstance(areas, list) else [], area_org) if area_org else None
-    tz_obj = _match_item(timezones if isinstance(timezones, list) else [], tz_nom) or _match_item(
-        timezones if isinstance(timezones, list) else [], "Guadalajara"
-    )
-    idioma_obj = _match_item(idiomas if isinstance(idiomas, list) else [], "es-MX") or _IDIOMA_ES_MX
+    if tiene_pos_directa:
+        pos_obj: dict[str, Any] | None = {
+            "ID": int(pos_id_directo),
+            "Clave": pos_cve_directa,
+            "Nombre": puesto_nom,
+        }
+    else:
+        pos_obj = _seleccionar_posicion_disponible_lista(
+            posiciones if isinstance(posiciones, list) else [],
+            puesto_nom,
+            clave_preferida=pos_cve_directa,
+            id_preferido=pos_id_directo,
+        )
+
+    areas_list = areas if isinstance(areas, list) else []
+    area_obj = None
+    if area_clave_cfg:
+        area_obj = _match_item(areas_list, area_clave_cfg, keys=("Clave",))
+    if not area_obj and area_org:
+        area_obj = _match_item(areas_list, area_org, keys=("Nombre", "Clave"))
+    if not area_obj:
+        cve_inf, nom_inf = inferir_area_por_puesto(puesto_nom)
+        if cve_inf:
+            area_obj = _match_item(areas_list, cve_inf, keys=("Clave",)) or _match_item(
+                areas_list, nom_inf, keys=("Nombre",)
+            )
+    if area_obj and not area_org:
+        area_org = str(area_obj.get("Nombre") or "").strip().upper()
+
+    tz_obj = (
+        _match_item(timezones if isinstance(timezones, list) else [], tz_nom)
+        if tz_nom
+        else None
+    ) or _TIMEZONE_DEFAULT_MX
+    idioma_obj = _IDIOMA_ES_MX
 
     niveles_payload: list[dict[str, Any]] = []
     comp_list = companias if isinstance(companias, list) else []
