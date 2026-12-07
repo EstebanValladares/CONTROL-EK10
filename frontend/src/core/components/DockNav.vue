@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeftRight,
   Building2,
+  FolderGit2,
   FolderKanban,
   HardHat,
   ShoppingCart,
@@ -24,6 +25,7 @@ const router = useRouter()
 const items: DockItem[] = [
   { id: 'usuarios', nombre: 'Usuarios', routeName: 'usuarios', tileClass: 'tile-usuarios', icon: Users },
   { id: 'proyectos', nombre: 'Reporte de Insumos', routeName: 'proyectos', tileClass: 'tile-proyectos', icon: FolderKanban },
+  { id: 'proyectos_gestion', nombre: 'Proyectos', routeName: 'proyectos_gestion', tileClass: 'tile-proyectos_gestion', icon: FolderGit2 },
   { id: 'proveedores', nombre: 'Proveedores', routeName: 'proveedores', tileClass: 'tile-proveedores', icon: Building2 },
   { id: 'obras', nombre: 'Obras', routeName: 'obras', tileClass: 'tile-obras', icon: HardHat },
   { id: 'ek9_ek10', nombre: 'EK9 - EK10', routeName: 'ek9_ek10', tileClass: 'tile-ek9_ek10', icon: ArrowLeftRight },
@@ -138,6 +140,10 @@ function goTo(item: DockItem) {
   background-color: #fff7ed;
   color: #ea580c;
 }
+.tile-proyectos_gestion {
+  background-color: #eef2ff;
+  color: #4f46e5;
+}
 
 /* Hover o Activo (pastel más definido + borde + sombra suave) */
 .tile-usuarios:hover,
@@ -181,5 +187,12 @@ function goTo(item: DockItem) {
   color: #c2410c;
   border-color: #fdba74;
   box-shadow: 0 4px 12px rgba(234, 88, 12, 0.16);
+}
+.tile-proyectos_gestion:hover,
+.tile-proyectos_gestion.is-active {
+  background-color: #e0e7ff;
+  color: #4338ca;
+  border-color: #a5b4fc;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.16);
 }
 </style>
