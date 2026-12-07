@@ -10,10 +10,12 @@ from app.api.v1 import health, jobs
 from app.core.config import get_settings
 from app.core.sqlite_store import init_sqlite_schema
 from app.modules.chat.router import router as chat_router
+from app.modules.ek9_ek10.router import router as ek9_ek10_router
 from app.modules.escalatorias.router import router as escalatorias_router
 from app.modules.login.router import router as login_router
 from app.modules.mapeo.router import router as mapeo_router
 from app.modules.mapeo.service import iniciar_demonio_mapeo
+from app.modules.orden_compra.router import router as orden_compra_router
 from app.modules.proyectos.router import router as proyectos_router
 from app.modules.usuarios.router import router as usuarios_router
 
@@ -78,3 +80,5 @@ app.include_router(usuarios_router, prefix="/api/v1")
 app.include_router(escalatorias_router, prefix="/api/v1")
 app.include_router(mapeo_router, prefix="/api/v1")
 app.include_router(chat_router, prefix="/api/v1")
+app.include_router(ek9_ek10_router, prefix="/api/v1")
+app.include_router(orden_compra_router, prefix="/api/v1")
