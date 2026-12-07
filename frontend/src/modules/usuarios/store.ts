@@ -172,7 +172,7 @@ export const useUsuariosStore = defineStore('usuarios', () => {
     return res
   }
 
-  async function _runPosicionPlaywright(): Promise<string> {
+  async function _runPosicionHttp(): Promise<string> {
     const nombreCreado = draftPosicion.nombre.trim().toUpperCase()
     posBotStatus.value = 'running'
     posBotError.value = ''
@@ -201,7 +201,7 @@ export const useUsuariosStore = defineStore('usuarios', () => {
           }
         },
         () => {
-          const msg = 'Se perdió la conexión SSE con Playwright (Posición).'
+          const msg = 'Se perdió la conexión SSE con el servidor (Posición).'
           posBotStatus.value = 'error'
           posBotError.value = msg
           reject(new Error(msg))
@@ -217,7 +217,7 @@ export const useUsuariosStore = defineStore('usuarios', () => {
     return nombreCreado
   }
 
-  async function _runUsuarioPlaywright(posicionFallback = ''): Promise<void> {
+  async function _runUsuarioHttp(posicionFallback = ''): Promise<void> {
     botStatus.value = 'running'
     botError.value = ''
 
@@ -249,7 +249,7 @@ export const useUsuariosStore = defineStore('usuarios', () => {
           }
         },
         () => {
-          const msg = 'Se perdió la conexión SSE con Playwright (Usuario).'
+          const msg = 'Se perdió la conexión SSE con el servidor (Usuario).'
           botStatus.value = 'error'
           botError.value = msg
           reject(new Error(msg))
@@ -260,7 +260,7 @@ export const useUsuariosStore = defineStore('usuarios', () => {
     await loadUsuarios()
   }
 
-  async function _runCompletoPlaywright(): Promise<void> {
+  async function _runCompletoHttp(): Promise<void> {
     const nombreCreado = draftPosicion.nombre.trim().toUpperCase()
     const posicionFinal = draftUsuario.posicionQuery.trim() || nombreCreado
     if (!draftUsuario.posicionQuery.trim() && nombreCreado) {
@@ -319,7 +319,7 @@ export const useUsuariosStore = defineStore('usuarios', () => {
           }
         },
         () => {
-          const msg = 'Se perdió la conexión SSE con Playwright.'
+          const msg = 'Se perdió la conexión SSE con el servidor.'
           if (!posYaHecha) posBotStatus.value = 'error'
           botStatus.value = 'error'
           botError.value = msg
@@ -336,7 +336,7 @@ export const useUsuariosStore = defineStore('usuarios', () => {
    * Flujo inteligente:
    * - Si solo hay datos de Posición -> crea Posición (pinta carpeta verde).
    * - Si solo hay datos de Usuario -> crea Usuario (pinta usuario verde).
-   * - Si hay datos en AMBOS -> crea Posición y Usuario en 1 sola sesión Playwright.
+   * - Si hay datos en AMBOS -> crea Posición y Usuario en 1 sola sesión HTTP.
    */
   async function ejecutarFlujoInteligente(origen: 'posicion' | 'usuario'): Promise<void> {
     const tienePosicion = Boolean(draftPosicion.clave.trim() && draftPosicion.nombre.trim())
@@ -347,7 +347,7 @@ export const useUsuariosStore = defineStore('usuarios', () => {
     )
 
     if (tienePosicion && tieneUsuario) {
-      await _runCompletoPlaywright()
+      await _runCompletoHttp()
       return
     }
 
@@ -355,14 +355,14 @@ export const useUsuariosStore = defineStore('usuarios', () => {
       if (!tienePosicion) {
         throw new Error('La Clave y el Nombre de la posición son obligatorios.')
       }
-      await _runPosicionPlaywright()
+      await _runPosicionHttp()
       return
     }
 
     if (!tieneUsuario) {
       throw new Error('Completa Nombre(s), Apellidos y Correo o Clave.')
     }
-    await _runUsuarioPlaywright()
+    await _runUsuarioHttp()
   }
 
   return {

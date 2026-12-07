@@ -74,7 +74,7 @@ export async function createPosicionAryve(
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
-    throw new Error(err.detail || `Error iniciando Playwright (${res.status})`)
+    throw new Error(err.detail || `Error iniciando proceso en Aryve (${res.status})`)
   }
   return (await res.json()) as { job_id: string; status: string }
 }
@@ -110,7 +110,7 @@ export async function createUsuarioAryve(
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
-    throw new Error(err.detail || `Error iniciando Playwright (${res.status})`)
+    throw new Error(err.detail || `Error iniciando proceso en Aryve (${res.status})`)
   }
   return (await res.json()) as { job_id: string; status: string }
 }
@@ -127,7 +127,7 @@ export async function createCompletoAryve(
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
-    throw new Error(err.detail || `Error iniciando sesión única Playwright (${res.status})`)
+    throw new Error(err.detail || `Error iniciando alta completa en Aryve (${res.status})`)
   }
   return (await res.json()) as { job_id: string; status: string }
 }

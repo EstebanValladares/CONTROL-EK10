@@ -2,7 +2,7 @@
 # Script de aprovisionamiento para VM Ubuntu e2-micro (Always Free $0 USD/mes)
 set -euo pipefail
 
-# 1. Crear 2 GB de swap para que Playwright (Chromium) corra estable en 1 GB RAM
+# 1. Crear 2 GB de swap para estabilidad de carga en VM e2-micro (1 GB RAM)
 if [ ! -f /swapfile ]; then
   sudo fallocate -l 2G /swapfile
   sudo chmod 600 /swapfile
@@ -18,4 +18,4 @@ sudo apt-get install -y python3.12 python3.12-venv redis-server nginx certbot py
 # 3. Habilitar Redis
 sudo systemctl enable --now redis-server
 
-echo "Listo. Ahora clona EK10 en /opt/ek10, instala backend/.venv y corre: playwright install chromium --with-deps"
+echo "Listo. Ahora clona EK10 en /opt/ek10 e instala backend/.venv"
