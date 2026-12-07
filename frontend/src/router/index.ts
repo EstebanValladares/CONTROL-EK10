@@ -19,6 +19,12 @@ const router = createRouter({
       component: () => import('@/modules/proyectos/views/ReporteInsumosView.vue'),
     },
     {
+      path: '/gestion-proyectos',
+      name: 'proyectos_gestion',
+      meta: { title: 'Proyectos', folder: 'proyectos_gestion' },
+      component: () => import('@/modules/proyectos_gestion/views/ProyectosView.vue'),
+    },
+    {
       path: '/proveedores',
       name: 'proveedores',
       meta: { title: 'Proveedores', folder: 'proveedores' },
