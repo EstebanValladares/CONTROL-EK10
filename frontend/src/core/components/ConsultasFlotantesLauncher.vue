@@ -30,9 +30,15 @@ const chatEnLinea = ref(0)
 let chatResumenTimer: number | null = null
 
 const chatBadgeTexto = computed(() => {
-  if (chatNoLeidos.value > 0) return `${chatNoLeidos.value} sin leer`
+  if (chatNoLeidos.value > 0) {
+    return `${chatNoLeidos.value} mensaje${chatNoLeidos.value === 1 ? '' : 's'} nuevo${chatNoLeidos.value === 1 ? '' : 's'}`
+  }
   if (chatEnLinea.value > 0) return `${chatEnLinea.value} en línea`
   return 'Equipo'
+})
+
+watch(chatNoLeidos, (n) => {
+  document.title = n > 0 ? `(${n > 99 ? '99+' : n}) EK10` : 'EK10'
 })
 
 async function refreshChatResumen(registrarPresencia = false) {
@@ -143,12 +149,13 @@ onMounted(() => {
     if (authStore.isAuthenticated) {
       void refreshChatResumen(true)
     }
-  }, 20000)
+  }, 8000)
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocClick)
   document.removeEventListener('keydown', handleKeydown)
+  document.title = 'EK10'
   if (chatResumenTimer !== null) {
     window.clearInterval(chatResumenTimer)
     chatResumenTimer = null
@@ -175,9 +182,10 @@ onBeforeUnmount(() => {
       />
       <span
         v-if="chatNoLeidos > 0"
-        class="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center ring-2 ring-white"
+        class="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-500 text-white text-[10px] font-extrabold flex items-center justify-center ring-2 ring-white shadow-sm z-10"
       >
-        {{ chatNoLeidos > 9 ? '9+' : chatNoLeidos }}
+        <span class="absolute inset-0 rounded-full bg-emerald-400 opacity-60 animate-ping" />
+        <span class="relative">{{ chatNoLeidos > 99 ? '99+' : chatNoLeidos }}</span>
       </span>
     </button>
 
@@ -224,15 +232,15 @@ onBeforeUnmount(() => {
                 </span>
                 <span
                   v-if="chatNoLeidos > 0"
-                  class="md:hidden ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center"
+                  class="md:hidden ml-auto min-w-[20px] h-[20px] px-1.5 rounded-full bg-emerald-500 text-white text-[10px] font-extrabold flex items-center justify-center"
                 >
-                  {{ chatNoLeidos }}
+                  {{ chatNoLeidos > 99 ? '99+' : chatNoLeidos }}
                 </span>
                 <span
                   v-if="chatNoLeidos > 0"
-                  class="hidden md:flex absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold items-center justify-center ring-2 ring-white"
+                  class="hidden md:flex absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-500 text-white text-[10px] font-extrabold items-center justify-center ring-2 ring-white shadow-sm"
                 >
-                  {{ chatNoLeidos > 9 ? '9+' : chatNoLeidos }}
+                  {{ chatNoLeidos > 99 ? '99+' : chatNoLeidos }}
                 </span>
               </button>
 

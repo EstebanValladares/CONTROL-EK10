@@ -14,10 +14,13 @@ _DB_PATH = _BACKEND_DIR / "data" / "chat_equipo.db"
 
 _ONLINE_TTL_SECONDS = 90.0
 _LOGIN_USERS_TTL_SECONDS = 300.0
+_TYPING_TTL_SECONDS = 4.5
 
 _db_lock = threading.RLock()
 _db_initialized = False
 _login_users_cache: tuple[float, list[dict[str, Any]]] = (0.0, [])
+_typing_lock = threading.Lock()
+_typing_state: dict[tuple[str, str], tuple[float, str]] = {}
 
 
 def canal_directo_id(user1: str, user2: str) -> str:
@@ -66,9 +69,106 @@ def _get_conn() -> sqlite3.Connection:
                     )
                     """
                 )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS chat_lectura_general (
+                        usuario_id TEXT PRIMARY KEY,
+                        ultimo_id_leido INTEGER NOT NULL DEFAULT 0
+                    )
+                    """
+                )
                 conn.commit()
                 _db_initialized = True
     return conn
+
+
+def _general_unread_count_conn(conn: sqlite3.Connection, uid: str) -> int:
+    if not uid:
+        return 0
+    row = conn.execute(
+        "SELECT ultimo_id_leido FROM chat_lectura_general WHERE usuario_id = ?",
+        (uid,),
+    ).fetchone()
+    last_read = int(row[0]) if row else 0
+    return int(
+        conn.execute(
+            "SELECT COUNT(*) FROM mensajes WHERE canal = 'general' AND id > ? AND remitente_id != ?",
+            (last_read, uid),
+        ).fetchone()[0]
+        or 0
+    )
+
+
+def _mark_general_read_conn(conn: sqlite3.Connection, uid: str, max_id: int | None = None) -> None:
+    if not uid:
+        return
+    if max_id is None:
+        row = conn.execute("SELECT COALESCE(MAX(id), 0) FROM mensajes WHERE canal = 'general'").fetchone()
+        max_id = int(row[0] or 0) if row else 0
+    if max_id <= 0:
+        return
+    conn.execute(
+        """
+        INSERT INTO chat_lectura_general (usuario_id, ultimo_id_leido)
+        VALUES (?, ?)
+        ON CONFLICT(usuario_id) DO UPDATE SET
+            ultimo_id_leido = MAX(chat_lectura_general.ultimo_id_leido, excluded.ultimo_id_leido)
+        """,
+        (uid, max_id),
+    )
+
+
+def registrar_escribiendo_sync(
+    canal: str,
+    usuario_id: str,
+    nombre: str,
+    activo: bool = True,
+    destinatario_id: str = "",
+) -> dict[str, Any]:
+    uid = str(usuario_id or "").strip().lower()
+    if not uid:
+        return {"ok": True}
+    dest = str(destinatario_id or "").strip().lower()
+    canal_limpio = canal_directo_id(uid, dest) if dest else (str(canal or "general").strip().lower() or "general")
+    ahora = time.monotonic()
+    with _typing_lock:
+        expiradas = [k for k, (exp, _) in _typing_state.items() if exp <= ahora]
+        for k in expiradas:
+            _typing_state.pop(k, None)
+        if activo:
+            _typing_state[(canal_limpio, uid)] = (ahora + _TYPING_TTL_SECONDS, str(nombre or uid.title()).strip())
+        else:
+            _typing_state.pop((canal_limpio, uid), None)
+    return {"ok": True}
+
+
+def obtener_escribiendo_canal_sync(canal: str, usuario_actual_id: str) -> list[dict[str, str]]:
+    uid = str(usuario_actual_id or "").strip().lower()
+    canal_limpio = str(canal or "general").strip().lower() or "general"
+    ahora = time.monotonic()
+    activos: list[dict[str, str]] = []
+    with _typing_lock:
+        expiradas = [k for k, (exp, _) in _typing_state.items() if exp <= ahora]
+        for k in expiradas:
+            _typing_state.pop(k, None)
+        for (c, u), (_, nom) in _typing_state.items():
+            if c == canal_limpio and u != uid:
+                activos.append({"usuario_id": u, "nombre": nom})
+    return activos
+
+
+def _obtener_escribiendo_mapa_sync(usuario_actual_id: str) -> dict[str, list[dict[str, str]]]:
+    uid = str(usuario_actual_id or "").strip().lower()
+    ahora = time.monotonic()
+    mapa: dict[str, list[dict[str, str]]] = {}
+    with _typing_lock:
+        expiradas = [k for k, (exp, _) in _typing_state.items() if exp <= ahora]
+        for k in expiradas:
+            _typing_state.pop(k, None)
+        for (c, u), (_, nom) in _typing_state.items():
+            if u != uid:
+                mapa.setdefault(c, []).append({"usuario_id": u, "nombre": nom})
+    return mapa
 
 
 def invalidate_login_users_cache() -> None:
@@ -205,8 +305,11 @@ def obtener_usuarios_y_canales_sync(usuario_actual_id: str) -> dict[str, Any]:
             gen_count = conn.execute(
                 "SELECT COUNT(*) FROM mensajes WHERE canal = 'general'"
             ).fetchone()[0]
+            gen_unread = _general_unread_count_conn(conn, uid)
         finally:
             conn.close()
+
+    typing_map = _obtener_escribiendo_mapa_sync(uid)
 
     unread_map = {str(r["remitente_id"]).lower(): int(r["cnt"]) for r in unread_rows}
     dm_last_map: dict[str, dict[str, Any]] = {}
@@ -253,11 +356,13 @@ def obtener_usuarios_y_canales_sync(usuario_actual_id: str) -> dict[str, Any]:
         if k == uid:
             continue
         last_dm = dm_last_map.get(k)
+        canal_dm = canal_directo_id(uid, k)
         usuarios_lista.append(
             {
                 **u,
-                "canal": canal_directo_id(uid, k),
+                "canal": canal_dm,
                 "no_leidos": unread_map.get(k, 0),
+                "escribiendo": bool(typing_map.get(canal_dm)),
                 "ultimo_texto": last_dm["texto"] if last_dm else "",
                 "ultimo_timestamp": last_dm["timestamp"] if last_dm else 0.0,
                 "hora_corta": last_dm["hora_corta"] if last_dm else "",
@@ -267,6 +372,7 @@ def obtener_usuarios_y_canales_sync(usuario_actual_id: str) -> dict[str, Any]:
 
     usuarios_lista.sort(
         key=lambda x: (
+            0 if x["escribiendo"] else 1,
             0 if x["no_leidos"] > 0 else 1,
             0 if x["en_linea"] else 1,
             -float(x["ultimo_timestamp"] or 0.0),
@@ -280,6 +386,8 @@ def obtener_usuarios_y_canales_sync(usuario_actual_id: str) -> dict[str, Any]:
         "general": {
             "canal": "general",
             "total_mensajes": int(gen_count or 0),
+            "no_leidos": gen_unread,
+            "escribiendo": typing_map.get("general", []),
             "ultimo_texto": gen_last["texto"] if gen_last else "",
             "ultimo_remitente": gen_last["remitente_nombre"] if gen_last else "",
             "hora_corta": _format_hora(float(gen_last["timestamp"])) if gen_last else "",
@@ -327,6 +435,9 @@ def obtener_mensajes_sync(
                     "UPDATE mensajes SET leido = 1 WHERE canal = ? AND destinatario_id = ? AND leido = 0",
                     (canal_limpio, uid),
                 )
+                conn.commit()
+            elif canal_limpio == "general" and uid:
+                _mark_general_read_conn(conn, uid)
                 conn.commit()
         finally:
             conn.close()
@@ -396,9 +507,14 @@ def enviar_mensaje_sync(
                 ),
             )
             msg_id = int(cur.lastrowid or 0)
+            if canal_limpio == "general" and uid and msg_id > 0:
+                _mark_general_read_conn(conn, uid, msg_id)
             conn.commit()
         finally:
             conn.close()
+
+    with _typing_lock:
+        _typing_state.pop((canal_limpio, uid), None)
 
     return {
         "ok": True,
@@ -460,24 +576,33 @@ def eliminar_conversacion_sync(canal: str, usuario_id: str, usuario_rol: str) ->
 def obtener_resumen_no_leidos_sync(usuario_id: str) -> dict[str, Any]:
     uid = str(usuario_id or "").strip().lower()
     if not uid:
-        return {"ok": True, "total_no_leidos": 0, "en_linea": 0}
+        return {"ok": True, "total_no_leidos": 0, "dm_no_leidos": 0, "general_no_leidos": 0, "en_linea": 0}
     ahora_ts = time.time()
     umbral = ahora_ts - _ONLINE_TTL_SECONDS
     with _db_lock:
         conn = _get_conn()
         try:
-            total_dm = conn.execute(
-                "SELECT COUNT(*) FROM mensajes WHERE destinatario_id = ? AND leido = 0",
-                (uid,),
-            ).fetchone()[0]
-            en_linea = conn.execute(
-                "SELECT COUNT(*) FROM usuarios_presencia WHERE ultima_actividad >= ?",
-                (umbral,),
-            ).fetchone()[0]
+            total_dm = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM mensajes WHERE destinatario_id = ? AND leido = 0",
+                    (uid,),
+                ).fetchone()[0]
+                or 0
+            )
+            gen_unread = _general_unread_count_conn(conn, uid)
+            en_linea = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM usuarios_presencia WHERE ultima_actividad >= ?",
+                    (umbral,),
+                ).fetchone()[0]
+                or 0
+            )
             return {
                 "ok": True,
-                "total_no_leidos": int(total_dm or 0),
-                "en_linea": int(en_linea or 0),
+                "total_no_leidos": total_dm + gen_unread,
+                "dm_no_leidos": total_dm,
+                "general_no_leidos": gen_unread,
+                "en_linea": en_linea,
             }
         finally:
             conn.close()

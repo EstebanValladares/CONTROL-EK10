@@ -9,9 +9,11 @@ from app.modules.chat.service import (
     eliminar_mensaje_sync,
     enviar_mensaje_sync,
     marcar_offline_sync,
+    obtener_escribiendo_canal_sync,
     obtener_mensajes_sync,
     obtener_resumen_no_leidos_sync,
     obtener_usuarios_y_canales_sync,
+    registrar_escribiendo_sync,
     registrar_presencia_sync,
 )
 from app.modules.login.service import SESSION_COOKIE_NAME, verify_session_token
@@ -28,6 +30,12 @@ class EnviarMensajeRequest(BaseModel):
 
 class EliminarChatRequest(BaseModel):
     canal: str = Field(..., min_length=1, max_length=120)
+
+
+class EscribiendoRequest(BaseModel):
+    canal: str = Field(default="general", max_length=120)
+    activo: bool = True
+    destinatario_id: str = Field(default="", max_length=120)
 
 
 def _require_session_user(
@@ -104,7 +112,18 @@ async def get_mensajes_chat(
     u = _require_session_user(authorization, session_cookie)
     await asyncio.to_thread(registrar_presencia_sync, u["uid"], u["nombre"], u["rol"])
     mensajes = await asyncio.to_thread(obtener_mensajes_sync, canal, u["uid"], desde_id, limite)
-    return {"ok": True, "canal": canal, "mensajes": mensajes}
+    escribiendo = obtener_escribiendo_canal_sync(canal, u["uid"])
+    return {"ok": True, "canal": canal, "mensajes": mensajes, "escribiendo": escribiendo}
+
+
+@router.post("/escribiendo")
+async def post_escribiendo(
+    body: EscribiendoRequest,
+    authorization: str | None = Header(default=None),
+    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+) -> dict[str, Any]:
+    u = _require_session_user(authorization, session_cookie)
+    return registrar_escribiendo_sync(body.canal, u["uid"], u["nombre"], body.activo, body.destinatario_id)
 
 
 @router.post("/enviar")

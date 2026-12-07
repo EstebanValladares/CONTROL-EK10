@@ -2,9 +2,16 @@ import { useAuthStore } from '../login/store'
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '/api/v1'
 
+export interface ChatEscribiendoUser {
+  usuario_id: string
+  nombre: string
+}
+
 export interface ChatGeneralInfo {
   canal: string
   total_mensajes: number
+  no_leidos?: number
+  escribiendo?: ChatEscribiendoUser[]
   ultimo_texto: string
   ultimo_remitente: string
   hora_corta: string
@@ -19,6 +26,7 @@ export interface ChatUsuarioItem {
   fecha_conexion: string
   canal: string
   no_leidos: number
+  escribiendo?: boolean
   ultimo_texto: string
   ultimo_timestamp: number
   hora_corta: string
@@ -51,11 +59,14 @@ export interface ChatMensajesResponse {
   ok: boolean
   canal: string
   mensajes: ChatMensaje[]
+  escribiendo?: ChatEscribiendoUser[]
 }
 
 export interface ChatResumenResponse {
   ok: boolean
   total_no_leidos: number
+  dm_no_leidos?: number
+  general_no_leidos?: number
   en_linea: number
 }
 
@@ -91,6 +102,17 @@ async function chatFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export function postChatPresencia(): Promise<{ ok: boolean }> {
   return chatFetch('/chat/presencia', { method: 'POST' })
+}
+
+export function postChatEscribiendo(payload: {
+  canal: string
+  activo: boolean
+  destinatario_id?: string
+}): Promise<{ ok: boolean }> {
+  return chatFetch('/chat/escribiendo', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
 }
 
 export function postChatOffline(): Promise<{ ok: boolean }> {

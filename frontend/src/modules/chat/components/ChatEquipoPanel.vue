@@ -17,9 +17,11 @@ import {
   deleteChatMensaje,
   fetchChatMensajes,
   fetchChatUsuarios,
+  postChatEscribiendo,
   postChatPresencia,
   postEnviarMensaje,
   postVaciarChat,
+  type ChatEscribiendoUser,
   type ChatGeneralInfo,
   type ChatMensaje,
   type ChatUsuarioItem,
@@ -46,6 +48,8 @@ const canalActual = ref('general')
 const generalInfo = ref<ChatGeneralInfo>({
   canal: 'general',
   total_mensajes: 0,
+  no_leidos: 0,
+  escribiendo: [],
   ultimo_texto: '',
   ultimo_remitente: '',
   hora_corta: '',
@@ -53,6 +57,7 @@ const generalInfo = ref<ChatGeneralInfo>({
 const totalEnLinea = ref(0)
 const usuarios = ref<ChatUsuarioItem[]>([])
 const mensajes = ref<ChatMensaje[]>([])
+const escribiendoActual = ref<ChatEscribiendoUser[]>([])
 const textoNuevo = ref('')
 
 const confirmandoVaciar = ref(false)
@@ -64,6 +69,30 @@ const inputMensajeRef = ref<HTMLTextAreaElement | null>(null)
 
 let pollTimer: number | null = null
 let presenciaTick = 0
+let lastTypingSentAt = 0
+let typingActiveLocal = false
+let typingIdleTimer: number | null = null
+
+const escribiendoTexto = computed(() => {
+  const lista = escribiendoActual.value
+  if (lista.length === 0) return ''
+  if (canalActual.value !== 'general') return 'escribiendo...'
+  if (lista.length === 1) {
+    const primero = lista[0].nombre.split(/\s+/)[0] || lista[0].nombre
+    return `${primero} está escribiendo...`
+  }
+  return `${lista.length} personas están escribiendo...`
+})
+
+const generalEscribiendoTexto = computed(() => {
+  const lista = generalInfo.value.escribiendo || []
+  if (lista.length === 0) return ''
+  if (lista.length === 1) {
+    const primero = lista[0].nombre.split(/\s+/)[0] || lista[0].nombre
+    return `${primero} escribiendo...`
+  }
+  return `${lista.length} escribiendo...`
+})
 
 const contactoActivo = computed<ChatUsuarioItem | null>(() => {
   if (canalActual.value === 'general') return null
@@ -157,9 +186,12 @@ async function cargarMensajes(forzarScroll = false, silencioso = false) {
     const cambio =
       res.mensajes.length !== mensajes.value.length ||
       res.mensajes[res.mensajes.length - 1]?.id !== mensajes.value[mensajes.value.length - 1]?.id
+    const typingCambio =
+      (res.escribiendo?.length || 0) > 0 && (res.escribiendo?.length || 0) !== escribiendoActual.value.length
     mensajes.value = res.mensajes
+    escribiendoActual.value = res.escribiendo || []
     errorMsg.value = ''
-    if (forzarScroll || (cambio && estabaAbajo)) {
+    if (forzarScroll || ((cambio || typingCambio) && estabaAbajo)) {
       await scrollAlFondo(true)
     }
   } catch (err) {
@@ -171,6 +203,45 @@ async function cargarMensajes(forzarScroll = false, silencioso = false) {
   }
 }
 
+function detenerEstadoEscribiendo(canalOverride?: string, destIdOverride?: string) {
+  if (typingIdleTimer !== null) {
+    window.clearTimeout(typingIdleTimer)
+    typingIdleTimer = null
+  }
+  if (!typingActiveLocal) return
+  typingActiveLocal = false
+  lastTypingSentAt = 0
+  void postChatEscribiendo({
+    canal: canalOverride ?? canalActual.value,
+    activo: false,
+    destinatario_id: destIdOverride ?? (contactoActivo.value?.usuario_id || ''),
+  }).catch(() => {})
+}
+
+function alEscribirTexto() {
+  const tieneTexto = textoNuevo.value.trim().length > 0
+  if (!tieneTexto) {
+    detenerEstadoEscribiendo()
+    return
+  }
+  const ahora = Date.now()
+  if (!typingActiveLocal || ahora - lastTypingSentAt >= 2000) {
+    typingActiveLocal = true
+    lastTypingSentAt = ahora
+    void postChatEscribiendo({
+      canal: canalActual.value,
+      activo: true,
+      destinatario_id: contactoActivo.value?.usuario_id || '',
+    }).catch(() => {})
+  }
+  if (typingIdleTimer !== null) {
+    window.clearTimeout(typingIdleTimer)
+  }
+  typingIdleTimer = window.setTimeout(() => {
+    detenerEstadoEscribiendo()
+  }, 3500)
+}
+
 async function seleccionarCanal(canal: string) {
   confirmandoVaciar.value = false
   vistaMovil.value = 'chat'
@@ -178,8 +249,10 @@ async function seleccionarCanal(canal: string) {
     await scrollAlFondo(true)
     return
   }
+  detenerEstadoEscribiendo()
   canalActual.value = canal
   mensajes.value = []
+  escribiendoActual.value = []
   await cargarMensajes(true, false)
   await cargarDirectorio(true)
   emit('actualizado')
@@ -192,10 +265,13 @@ async function enviar() {
   if (!texto || enviando.value) return
   enviando.value = true
   errorMsg.value = ''
+  const canalEnvio = canalActual.value
+  const destIdEnvio = contactoActivo.value?.usuario_id || ''
+  detenerEstadoEscribiendo(canalEnvio, destIdEnvio)
   try {
     const contacto = contactoActivo.value
     const res = await postEnviarMensaje({
-      canal: canalActual.value,
+      canal: canalEnvio,
       texto,
       destinatario_id: contacto ? contacto.usuario_id : '',
       destinatario_nombre: contacto ? contacto.nombre : '',
@@ -267,15 +343,16 @@ onMounted(async () => {
 
   pollTimer = window.setInterval(() => {
     presenciaTick += 1
-    if (presenciaTick % 10 === 0) {
+    if (presenciaTick % 15 === 0) {
       void postChatPresencia().catch(() => {})
     }
     void cargarMensajes(false, true)
     void cargarDirectorio(true)
-  }, 3000)
+  }, 2000)
 })
 
 onBeforeUnmount(() => {
+  detenerEstadoEscribiendo()
   if (pollTimer !== null) {
     window.clearInterval(pollTimer)
     pollTimer = null
@@ -350,17 +427,32 @@ onBeforeUnmount(() => {
             <div class="flex-1 min-w-0">
               <div class="flex items-center justify-between gap-1">
                 <span class="text-xs font-semibold truncate">General</span>
-                <span v-if="generalInfo.hora_corta" class="text-[10px] text-slate-400 shrink-0">
+                <span
+                  v-if="generalInfo.hora_corta"
+                  class="text-[10px] shrink-0"
+                  :class="(generalInfo.no_leidos || 0) > 0 ? 'text-emerald-600 font-semibold' : 'text-slate-400'"
+                >
                   {{ generalInfo.hora_corta }}
                 </span>
               </div>
-              <p class="text-[11px] text-slate-500 truncate">
-                <template v-if="generalInfo.ultimo_texto">
-                  <span class="font-medium text-slate-600">{{ generalInfo.ultimo_remitente }}:</span>
-                  {{ generalInfo.ultimo_texto }}
-                </template>
-                <template v-else>Canal grupal del equipo</template>
-              </p>
+              <div class="flex items-center justify-between gap-1.5 mt-0.5">
+                <p v-if="generalEscribiendoTexto" class="text-[11px] text-emerald-600 font-semibold truncate animate-pulse">
+                  {{ generalEscribiendoTexto }}
+                </p>
+                <p v-else class="text-[11px] text-slate-500 truncate">
+                  <template v-if="generalInfo.ultimo_texto">
+                    <span class="font-medium text-slate-600">{{ generalInfo.ultimo_remitente }}:</span>
+                    {{ generalInfo.ultimo_texto }}
+                  </template>
+                  <template v-else>Canal grupal del equipo</template>
+                </p>
+                <span
+                  v-if="(generalInfo.no_leidos || 0) > 0 && canalActual !== 'general'"
+                  class="min-w-[19px] h-[19px] px-1.5 rounded-full bg-emerald-500 text-white text-[10px] font-bold flex items-center justify-center shrink-0"
+                >
+                  {{ (generalInfo.no_leidos || 0) > 99 ? '99+' : generalInfo.no_leidos }}
+                </span>
+              </div>
             </div>
           </button>
 
@@ -410,13 +502,20 @@ onBeforeUnmount(() => {
                 <span class="text-xs font-semibold text-slate-800 truncate">
                   {{ u.nombre }}
                 </span>
-                <span v-if="u.hora_corta" class="text-[10px] text-slate-400 shrink-0">
+                <span
+                  v-if="u.hora_corta"
+                  class="text-[10px] shrink-0"
+                  :class="u.no_leidos > 0 ? 'text-emerald-600 font-semibold' : 'text-slate-400'"
+                >
                   {{ u.hora_corta }}
                 </span>
               </div>
 
               <div class="flex items-center justify-between gap-1.5 mt-0.5">
-                <p class="text-[11px] text-slate-500 truncate">
+                <p v-if="u.escribiendo" class="text-[11px] text-emerald-600 font-semibold truncate animate-pulse">
+                  escribiendo...
+                </p>
+                <p v-else class="text-[11px] text-slate-500 truncate">
                   <template v-if="u.ultimo_texto">
                     <span v-if="u.ultimo_es_mio" class="text-slate-400">Tú: </span>
                     {{ u.ultimo_texto }}
@@ -431,7 +530,7 @@ onBeforeUnmount(() => {
 
                 <span
                   v-if="u.no_leidos > 0"
-                  class="min-w-[18px] h-[18px] px-1 rounded-full bg-indigo-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0"
+                  class="min-w-[19px] h-[19px] px-1.5 rounded-full bg-emerald-500 text-white text-[10px] font-bold flex items-center justify-center shrink-0"
                 >
                   {{ u.no_leidos > 99 ? '99+' : u.no_leidos }}
                 </span>
@@ -464,7 +563,10 @@ onBeforeUnmount(() => {
               </div>
               <div class="min-w-0">
                 <h4 class="text-sm font-semibold text-slate-900 truncate">Canal General</h4>
-                <p class="text-[11px] text-slate-500 truncate">
+                <p v-if="escribiendoTexto" class="text-[11px] text-emerald-600 font-semibold truncate animate-pulse">
+                  {{ escribiendoTexto }}
+                </p>
+                <p v-else class="text-[11px] text-slate-500 truncate">
                   {{ totalEnLinea }} usuario{{ totalEnLinea === 1 ? '' : 's' }} en línea · Todo el equipo
                 </p>
               </div>
@@ -491,6 +593,13 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
                 <p
+                  v-if="escribiendoTexto"
+                  class="text-[11px] text-emerald-600 font-semibold truncate animate-pulse"
+                >
+                  {{ escribiendoTexto }}
+                </p>
+                <p
+                  v-else
                   class="text-[11px] truncate"
                   :class="contactoActivo.en_linea ? 'text-emerald-600 font-medium' : 'text-slate-400'"
                 >
@@ -661,6 +770,20 @@ onBeforeUnmount(() => {
               </div>
             </template>
           </template>
+
+          <!-- Indicador visual tipo WhatsApp "escribiendo..." -->
+          <div v-if="escribiendoActual.length > 0" class="flex items-end gap-1.5 justify-start pt-1">
+            <div class="bg-white border border-slate-200 rounded-2xl rounded-bl-sm px-3.5 py-2.5 shadow-xs inline-flex flex-col gap-1">
+              <span v-if="canalActual === 'general'" class="text-[10px] font-semibold text-emerald-600">
+                {{ escribiendoTexto }}
+              </span>
+              <div class="flex items-center gap-1 h-3">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-bounce" style="animation-delay: 0ms" />
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-bounce" style="animation-delay: 150ms" />
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-bounce" style="animation-delay: 300ms" />
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- Barra de envío -->
@@ -673,6 +796,7 @@ onBeforeUnmount(() => {
             v-model="textoNuevo"
             rows="1"
             maxlength="2000"
+            @input="alEscribirTexto"
             @keydown="manejarTecla"
             :placeholder="
               canalActual === 'general'
