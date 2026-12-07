@@ -30,8 +30,8 @@ const emit = defineEmits<{
 }>()
 
 const authStore = useAuthStore()
-const currentUid = computed(() => authStore.user.value?.uid || '')
-const isMaster = computed(() => authStore.isMaster.value)
+const currentUid = computed(() => authStore.user?.uid || '')
+const isMaster = computed(() => authStore.isMaster)
 
 const cargandoInicial = ref(true)
 const cargandoMensajes = ref(false)

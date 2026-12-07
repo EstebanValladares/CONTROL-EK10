@@ -65,8 +65,10 @@ function buildHeaders(withJson = false): Record<string, string> {
     headers['Content-Type'] = 'application/json'
   }
   const auth = useAuthStore()
-  if (auth.token.value) {
-    headers['Authorization'] = `Bearer ${auth.token.value}`
+  const bearer =
+    auth.token || localStorage.getItem('ek10_token') || sessionStorage.getItem('ek10_token') || ''
+  if (bearer) {
+    headers['Authorization'] = `Bearer ${bearer}`
   }
   return headers
 }

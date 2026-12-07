@@ -36,7 +36,7 @@ const chatBadgeTexto = computed(() => {
 })
 
 async function refreshChatResumen(registrarPresencia = false) {
-  if (!authStore.isAuthenticated.value) {
+  if (!authStore.isAuthenticated) {
     chatNoLeidos.value = 0
     chatEnLinea.value = 0
     return
@@ -122,7 +122,7 @@ function handleKeydown(e: KeyboardEvent) {
 }
 
 watch(
-  () => authStore.isAuthenticated.value,
+  () => authStore.isAuthenticated,
   (autenticado) => {
     if (autenticado) {
       void refreshChatResumen(true)
@@ -136,11 +136,11 @@ watch(
 onMounted(() => {
   document.addEventListener('click', handleDocClick)
   document.addEventListener('keydown', handleKeydown)
-  if (authStore.isAuthenticated.value) {
+  if (authStore.isAuthenticated) {
     void refreshChatResumen(true)
   }
   chatResumenTimer = window.setInterval(() => {
-    if (authStore.isAuthenticated.value) {
+    if (authStore.isAuthenticated) {
       void refreshChatResumen(true)
     }
   }, 20000)
