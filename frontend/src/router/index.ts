@@ -34,13 +34,13 @@ const router = createRouter({
       path: '/ek9-ek10',
       name: 'ek9_ek10',
       meta: { title: 'EK9 - EK10', folder: 'ek9_ek10' },
-      component: () => import('@/views/ModulePlaceholderView.vue'),
+      component: () => import('@/modules/ek9_ek10/views/Ek9Ek10View.vue'),
     },
     {
       path: '/orden-compra',
       name: 'orden_compra',
       meta: { title: 'Órdenes de Compra', folder: 'orden_compra' },
-      component: () => import('@/views/ModulePlaceholderView.vue'),
+      component: () => import('@/modules/orden_compra/views/OrdenCompraView.vue'),
     },
     {
       path: '/dashboard',

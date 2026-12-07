@@ -157,6 +157,12 @@ async function scrollAlFondo(forzar = false) {
   if (!el) return
   if (forzar || estaCercaDelFondo()) {
     el.scrollTop = el.scrollHeight
+    window.requestAnimationFrame(() => {
+      const target = mensajesContainerRef.value
+      if (target) {
+        target.scrollTop = target.scrollHeight
+      }
+    })
   }
 }
 
@@ -191,6 +197,7 @@ async function cargarMensajes(forzarScroll = false, silencioso = false) {
     mensajes.value = res.mensajes
     escribiendoActual.value = res.escribiendo || []
     errorMsg.value = ''
+    cargandoMensajes.value = false
     if (forzarScroll || ((cambio || typingCambio) && estabaAbajo)) {
       await scrollAlFondo(true)
     }
@@ -340,6 +347,7 @@ onMounted(async () => {
   } finally {
     cargandoInicial.value = false
   }
+  await scrollAlFondo(true)
 
   pollTimer = window.setInterval(() => {
     presenciaTick += 1
@@ -361,7 +369,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex flex-col h-[72vh] min-h-[420px] max-h-[680px] bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden">
+  <div class="flex flex-col h-[calc(100dvh-9.5rem)] min-h-[380px] sm:h-[72vh] sm:max-h-[680px] bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden">
     <div v-if="cargandoInicial" class="flex-1 flex flex-col items-center justify-center gap-2 text-slate-500">
       <Loader2 class="w-6 h-6 animate-spin text-indigo-600" />
       <p class="text-xs font-medium">Conectando al chat del equipo...</p>
@@ -401,7 +409,7 @@ onBeforeUnmount(() => {
               v-model="busquedaUsuario"
               type="text"
               placeholder="Buscar usuario o rol..."
-              class="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
+              class="w-full pl-8 pr-3 py-2 sm:py-1.5 text-base sm:text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
             />
           </div>
         </div>
