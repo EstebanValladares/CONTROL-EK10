@@ -8,35 +8,19 @@ import { useAuthStore } from '../store'
 const router = useRouter()
 const auth = useAuthStore()
 
-const isRegisterMode = ref(false)
 const username = ref('')
-const nombre = ref('')
 const password = ref('')
 const rememberMe = ref(true)
 const showPassword = ref(false)
 const errorMsg = ref('')
 
-function toggleMode() {
-  isRegisterMode.value = !isRegisterMode.value
-  errorMsg.value = ''
-}
-
 async function handleSubmit() {
   errorMsg.value = ''
   try {
-    if (isRegisterMode.value) {
-      await auth.register(
-        username.value.trim(),
-        nombre.value.trim(),
-        password.value,
-        rememberMe.value,
-      )
-    } else {
-      await auth.login(username.value.trim(), password.value, rememberMe.value)
-    }
+    await auth.login(username.value.trim(), password.value, rememberMe.value)
     await router.push({ name: 'dashboard' })
   } catch (err) {
-    errorMsg.value = err instanceof Error ? err.message : 'No se pudo completar la operación'
+    errorMsg.value = err instanceof Error ? err.message : 'No se pudo completar el inicio de sesión'
   }
 }
 </script>
@@ -53,40 +37,23 @@ async function handleSubmit() {
       <div class="flex flex-col items-center text-center space-y-2">
         <VelasEyesLogo />
         <h1 class="text-3xl font-bold tracking-tight text-slate-900 pt-1">
-          {{ isRegisterMode ? 'Crear cuenta' : 'Login' }}
+          Login
         </h1>
         <p class="text-sm text-slate-600">
-          {{
-            isRegisterMode
-              ? 'Registra tu usuario en Firestore'
-              : 'Bienvenido, inicia sesión en tu cuenta'
-          }}
+          Inicia sesión con tu cuenta de Aryve
         </p>
       </div>
 
       <div class="space-y-3.5">
-        <!-- Nombre completo (solo en modo registro) -->
-        <div v-if="isRegisterMode" class="relative">
-          <input
-            v-model="nombre"
-            type="text"
-            required
-            minlength="2"
-            autocomplete="name"
-            placeholder="Nombre completo"
-            class="w-full rounded-xl border border-slate-300/80 bg-white/70 px-4 py-3 text-sm text-slate-900 placeholder-slate-400 focus:border-sky-500 focus:bg-white/95 focus:outline-none transition-colors"
-          />
-        </div>
-
         <!-- Usuario -->
         <div class="relative">
           <input
             v-model="username"
             type="text"
             required
-            :minlength="isRegisterMode ? 3 : 1"
+            minlength="1"
             autocomplete="username"
-            placeholder="Usuario"
+            placeholder="Usuario de Aryve"
             class="w-full rounded-xl border border-slate-300/80 bg-white/70 px-4 py-3 pr-11 text-sm text-slate-900 placeholder-slate-400 focus:border-sky-500 focus:bg-white/95 focus:outline-none transition-colors"
           />
           <svg
@@ -110,9 +77,9 @@ async function handleSubmit() {
             v-model="password"
             :type="showPassword ? 'text' : 'password'"
             required
-            :minlength="isRegisterMode ? 6 : 1"
-            :autocomplete="isRegisterMode ? 'new-password' : 'current-password'"
-            :placeholder="isRegisterMode ? 'Contraseña (mín. 6 caracteres)' : 'Contraseña'"
+            minlength="1"
+            autocomplete="current-password"
+            placeholder="Contraseña de Aryve"
             class="w-full rounded-xl border border-slate-300/80 bg-white/70 px-4 py-3 pr-11 text-sm text-slate-900 placeholder-slate-400 focus:border-sky-500 focus:bg-white/95 focus:outline-none transition-colors"
           />
           <button
@@ -175,24 +142,11 @@ async function handleSubmit() {
         :disabled="auth.loading"
         class="w-full rounded-xl bg-gradient-to-r from-sky-500 to-cyan-600 hover:from-sky-400 hover:to-cyan-500 disabled:opacity-60 py-3 text-base font-semibold text-white shadow-md shadow-sky-900/15 transition-all cursor-pointer"
       >
-        {{
-          auth.loading
-            ? 'Procesando...'
-            : isRegisterMode
-              ? 'Crear usuario'
-              : 'Login'
-        }}
+        {{ auth.loading ? 'Validando en Aryve...' : 'Entrar con Aryve' }}
       </button>
 
-      <p class="text-center text-xs text-slate-600">
-        {{ isRegisterMode ? '¿Ya tienes cuenta?' : '¿No tienes cuenta?' }}
-        <button
-          type="button"
-          class="font-semibold text-sky-700 underline underline-offset-2 hover:text-sky-600 cursor-pointer ml-1"
-          @click="toggleMode"
-        >
-          {{ isRegisterMode ? 'Inicia sesión' : 'Crear usuario' }}
-        </button>
+      <p class="text-center text-[11px] text-slate-500">
+        Un solo acceso: tus movimientos en EK10 quedarán registrados con tu cuenta de Aryve.
       </p>
     </form>
   </div>

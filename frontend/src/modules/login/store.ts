@@ -66,6 +66,20 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function logout() {
+    if (token.value || user.value) {
+      try {
+        const apiBase = import.meta.env.VITE_API_URL ?? '/api/v1'
+        const headers: Record<string, string> = {}
+        if (token.value) headers['Authorization'] = `Bearer ${token.value}`
+        await fetch(`${apiBase}/chat/offline`, {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+        }).catch(() => {})
+      } catch {
+        // best-effort offline notification
+      }
+    }
     user.value = null
     token.value = ''
     localStorage.removeItem(TOKEN_KEY)

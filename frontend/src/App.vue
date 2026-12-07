@@ -118,7 +118,11 @@ async function handleLogout() {
           <button
             v-if="auth.user"
             type="button"
-            title="Configurar mi cuenta personal de Aryve para auditoría"
+            :title="
+              auth.user.has_aryve_credentials
+                ? `Cuenta de Aryve vinculada (${auth.user.aryve_user || auth.user.username})`
+                : 'Configurar cuenta de Aryve para auditoría'
+            "
             class="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50/70 hover:bg-indigo-50 hover:border-indigo-200 px-2.5 sm:px-3 py-1 text-xs text-slate-600 transition-colors cursor-pointer max-w-[140px] sm:max-w-none"
             @click="openAryveModal"
           >
@@ -209,7 +213,11 @@ async function handleLogout() {
           <div>
             <h3 class="text-sm font-extrabold text-slate-900">Mi Cuenta de Aryve</h3>
             <p class="text-xs text-slate-500 mt-0.5">
-              Los movimientos en Aryve se registrarán a tu nombre para auditoría.
+              {{
+                auth.user?.has_aryve_credentials
+                  ? 'Tu sesión ya está vinculada automáticamente con Aryve. Puedes actualizarla aquí si cambias tu contraseña.'
+                  : 'Los movimientos en Aryve se registrarán a tu nombre para auditoría.'
+              }}
             </p>
           </div>
           <button

@@ -6,20 +6,25 @@ import json
 import os
 import secrets
 import time
+from contextlib import suppress
 from functools import lru_cache
 from typing import Any
 from cryptography.fernet import Fernet
 from fastapi import HTTPException, status
+import httpx
 
 from app.core.aryve_client import get_aryve_credentials
 from app.core.config import get_settings
 from app.core.firebase_client import FirebaseClient, sanitizar_doc_id
+from app.core.sqlite_store import get_sqlite_conn
+from app.modules.usuarios.automation.selectores import ARYVE_BASE_URL
 
 SESSION_COOKIE_NAME = "dashboard_session"
 SESSION_TTL_SECONDS = 60 * 60 * 12  # 12 horas
 REMEMBER_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 días
 FIRESTORE_LOGIN_COLLECTION = "LOGIN"
 _aryve_creds_cache: dict[str, tuple[str, str]] = {}
+_firestore_synced_hashes: dict[str, str] = {}
 
 
 @lru_cache(maxsize=1)
@@ -110,9 +115,139 @@ def extract_uid_from_request(authorization: str | None, session_cookie: str | No
     return str(payload.get("uid")) if payload and payload.get("uid") else None
 
 
-async def authenticate_user(username: str, password: str) -> dict[str, Any]:
-    """Autentica contra la colección 'LOGIN' de Firestore (con fallback dev si hay 429)."""
-    uname = username.strip().lower()
+_MASTER_POSICION_KEYWORDS = ("ADMINISTRADOR EK", "ADMINISTRADOR ARYVE", "ENKONTROL")
+
+
+def _ensure_aryve_sesiones_table(conn: Any) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS aryve_sesiones (
+            uid TEXT PRIMARY KEY,
+            aryve_user TEXT NOT NULL,
+            aryve_password_enc TEXT NOT NULL,
+            nombre TEXT NOT NULL DEFAULT '',
+            rol TEXT NOT NULL DEFAULT 'cliente',
+            actualizado_en TEXT NOT NULL DEFAULT ''
+        );
+        """
+    )
+
+
+def _save_local_aryve_session(uid: str, aryve_user: str, password: str, nombre: str, rol: str) -> None:
+    enc = encrypt_aryve_secret(password)
+    ahora = time.strftime("%Y-%m-%d %H:%M:%S")
+    conn = get_sqlite_conn()
+    try:
+        _ensure_aryve_sesiones_table(conn)
+        conn.execute(
+            """
+            INSERT INTO aryve_sesiones (uid, aryve_user, aryve_password_enc, nombre, rol, actualizado_en)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(uid) DO UPDATE SET
+                aryve_user = excluded.aryve_user,
+                aryve_password_enc = excluded.aryve_password_enc,
+                nombre = excluded.nombre,
+                rol = excluded.rol,
+                actualizado_en = excluded.actualizado_en
+            """,
+            (uid, aryve_user, enc, nombre, rol, ahora),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _load_local_aryve_session(uid: str) -> tuple[str, str, str, str] | None:
+    conn = None
+    try:
+        conn = get_sqlite_conn()
+        _ensure_aryve_sesiones_table(conn)
+        row = conn.execute(
+            "SELECT aryve_user, aryve_password_enc, nombre, rol FROM aryve_sesiones WHERE uid = ?",
+            (uid,),
+        ).fetchone()
+        if not row:
+            return None
+        dec = decrypt_aryve_secret(str(row["aryve_password_enc"] or ""))
+        if not row["aryve_user"] or not dec:
+            return None
+        return (str(row["aryve_user"]), dec, str(row["nombre"] or uid), str(row["rol"] or "cliente"))
+    except Exception:
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _lookup_ek10_user_profile(uname: str, ek10_default_user: str = "") -> tuple[str, str]:
+    """Obtiene (nombre, rol) desde ek10.db para usuarios autenticados vía Aryve."""
+    fallback_nombre = uname.split("@")[0].replace(".", " ").title() if "@" in uname else uname.title()
+    is_master = uname in ("admin", "master") or (
+        bool(ek10_default_user) and uname == ek10_default_user.strip().lower()
+    )
+    conn = None
+    try:
+        conn = get_sqlite_conn()
+        row = conn.execute(
+            """
+            SELECT nombres, apellidos, posicion, area
+            FROM usuarios
+            WHERE lower(clave) = ? OR lower(correo_clave) = ?
+            ORDER BY activo DESC
+            LIMIT 1
+            """,
+            (uname, uname),
+        ).fetchone()
+        if row:
+            nombre_full = f"{row['nombres'] or ''} {row['apellidos'] or ''}".strip()
+            nombre = " ".join(nombre_full.split()).title() if nombre_full else fallback_nombre
+            area_up = str(row["area"] or "").strip().upper()
+            pos_up = str(row["posicion"] or "").strip().upper()
+            if (
+                is_master
+                or area_up == "SISTEMAS"
+                or any(kw in pos_up for kw in _MASTER_POSICION_KEYWORDS)
+            ):
+                return (nombre, "master")
+            return (nombre, "cliente")
+    except Exception:
+        pass
+    finally:
+        if conn is not None:
+            conn.close()
+    return (fallback_nombre, "master" if is_master else "cliente")
+
+
+async def _validate_aryve_credentials(aryve_user: str, password: str) -> tuple[bool, bool]:
+    """Valida usuario y contraseña contra Aryve (/kontrol/login/validate).
+
+    Retorna (es_valido, aryve_disponible).
+    """
+    base_url = ARYVE_BASE_URL.rstrip("/")
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": f"{base_url}/",
+        "X-Requested-With": "XMLHttpRequest",
+    }
+    try:
+        async with httpx.AsyncClient(verify=False, timeout=10.0, follow_redirects=True) as client:
+            res = await client.post(
+                f"{base_url}/kontrol/login/validate",
+                data={"username": aryve_user, "password": password, "returnUrl": "", "msj": ""},
+                headers=headers,
+            )
+            ok = res.status_code == 200 and ".AspNet.ApplicationCookie" in client.cookies
+            return (ok, True)
+    except httpx.RequestError as exc:
+        print(f"[Login] Aryve no alcanzable temporalmente ({exc}).")
+        return (False, False)
+    except Exception as exc:
+        print(f"[Login] Error validando contra Aryve: {exc}")
+        return (False, False)
+
+
+async def _authenticate_local_or_firestore(uname: str, password: str) -> dict[str, Any]:
+    """Autenticación local de respaldo (admin/master o caché offline si Aryve no responde)."""
     settings = get_settings()
 
     def _query() -> dict[str, Any] | None:
@@ -120,7 +255,7 @@ async def authenticate_user(username: str, password: str) -> dict[str, Any]:
         if db is None:
             return None
         try:
-            snap = db.collection(FIRESTORE_LOGIN_COLLECTION).document(sanitizar_doc_id(uname)).get(timeout=8.0)
+            snap = db.collection(FIRESTORE_LOGIN_COLLECTION).document(sanitizar_doc_id(uname)).get(timeout=5.0)
             FirebaseClient.clear_quota_exceeded()
             return (snap.to_dict() or {}) if snap.exists else {}
         except Exception as exc:
@@ -134,7 +269,7 @@ async def authenticate_user(username: str, password: str) -> dict[str, Any]:
             return {"uid": uname, "username": uname, "nombre": uname.title(), "rol": "master"}
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Firestore temporalmente sin cuota; en local usa usuario 'master' o 'admin'.",
+            detail="No se pudo contactar Aryve ni Firestore temporalmente.",
         )
 
     if not data:
@@ -163,6 +298,132 @@ async def authenticate_user(username: str, password: str) -> dict[str, Any]:
         "aryve_user": aryve_user,
         "has_aryve_credentials": bool(aryve_user and aryve_enc),
     }
+
+
+async def _sync_aryve_user_to_firestore(
+    uname: str,
+    aryve_user: str,
+    password: str,
+    nombre: str,
+    rol: str,
+) -> None:
+    """Registra o actualiza al usuario de Aryve en Firestore LOGIN sin bloquear el login."""
+    pw_sig = hashlib.sha256(f"{aryve_user}:{password}".encode("utf-8")).hexdigest()[:16]
+    if _firestore_synced_hashes.get(uname) == pw_sig:
+        return
+    enc = encrypt_aryve_secret(password)
+    doc_id = sanitizar_doc_id(uname)
+    ahora = time.strftime("%Y-%m-%d %H:%M:%S")
+
+    def _upsert() -> bool:
+        db = FirebaseClient.get_db()
+        if db is None:
+            return False
+        try:
+            ref = db.collection(FIRESTORE_LOGIN_COLLECTION).document(doc_id)
+            snap = ref.get(timeout=5.0)
+            FirebaseClient.clear_quota_exceeded()
+            if snap.exists:
+                existing = snap.to_dict() or {}
+                final_rol = existing.get("rol") if existing.get("rol") == "master" else rol
+                ref.set(
+                    {
+                        "username": uname,
+                        "nombre": existing.get("nombre") or nombre,
+                        "rol": final_rol,
+                        "activo": True,
+                        "origen": "aryve",
+                        "aryve_user": aryve_user,
+                        "aryve_password_enc": enc,
+                        "actualizado_en": ahora,
+                    },
+                    merge=True,
+                )
+                return False
+            ref.set(
+                {
+                    "username": uname,
+                    "nombre": nombre,
+                    "rol": rol,
+                    "activo": True,
+                    "origen": "aryve",
+                    "aryve_user": aryve_user,
+                    "aryve_password_enc": enc,
+                    "actualizado_en": ahora,
+                }
+            )
+            return True
+        except Exception as exc:
+            FirebaseClient.mark_quota_exceeded(exc)
+            print(f"[Login] Aviso sincronizando usuario Aryve en Firestore: {exc}")
+            return False
+
+    created = await asyncio.to_thread(_upsert)
+    _firestore_synced_hashes[uname] = pw_sig
+    if created:
+        with suppress(Exception):
+            from app.modules.chat.service import invalidate_login_users_cache
+
+            invalidate_login_users_cache()
+
+
+async def authenticate_user(username: str, password: str) -> dict[str, Any]:
+    """Autentica directamente contra Aryve (con respaldo local para admin/master o sin conexión)."""
+    raw_user = username.strip()
+    uname = raw_user.lower()
+    if not uname or not password:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Ingresa usuario y contraseña.")
+
+    settings = get_settings()
+
+    # Cuentas administrativas locales de emergencia
+    if uname in ("admin", "master"):
+        return await _authenticate_local_or_firestore(uname, password)
+
+    # 1. Validación directa con Aryve (único login para todo el equipo)
+    es_valido, aryve_disponible = await _validate_aryve_credentials(raw_user, password)
+    if es_valido:
+        nombre, rol = await asyncio.to_thread(_lookup_ek10_user_profile, uname, settings.ek10_user)
+        _aryve_creds_cache[uname] = (raw_user, password)
+        await asyncio.to_thread(_save_local_aryve_session, uname, raw_user, password, nombre, rol)
+        with suppress(Exception):
+            from app.modules.chat.service import registrar_presencia_sync
+
+            registrar_presencia_sync(uname, nombre, rol)
+        asyncio.create_task(_sync_aryve_user_to_firestore(uname, raw_user, password, nombre, rol))
+        return {
+            "uid": uname,
+            "username": uname,
+            "nombre": nombre,
+            "rol": rol,
+            "aryve_user": raw_user,
+            "has_aryve_credentials": True,
+        }
+
+    # 2. Si Aryve respondió y rechazó las credenciales, denegar sin demora
+    if aryve_disponible:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Usuario o contraseña de Aryve incorrectos.",
+        )
+
+    # 3. Respaldo offline: si Aryve no responde temporalmente, verificar sesión cifrada local
+    local_sess = await asyncio.to_thread(_load_local_aryve_session, uname)
+    if local_sess and hmac.compare_digest(local_sess[1], password):
+        _aryve_creds_cache[uname] = (local_sess[0], local_sess[1])
+        return {
+            "uid": uname,
+            "username": uname,
+            "nombre": local_sess[2],
+            "rol": local_sess[3],
+            "aryve_user": local_sess[0],
+            "has_aryve_credentials": True,
+        }
+
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="No se pudo conectar con Aryve para validar tu acceso.",
+    )
 
 
 async def register_user_in_firestore(username: str, nombre: str, password: str) -> dict[str, Any]:
@@ -203,6 +464,10 @@ async def register_user_in_firestore(username: str, nombre: str, password: str) 
             detail="Ese usuario ya existe en Firestore.",
         )
 
+    from app.modules.chat.service import invalidate_login_users_cache
+
+    invalidate_login_users_cache()
+
     return {
         "uid": uname,
         "username": uname,
@@ -214,12 +479,14 @@ async def register_user_in_firestore(username: str, nombre: str, password: str) 
 
 
 async def save_user_aryve_credentials(uid: str, aryve_user: str, aryve_password: str) -> str:
-    """Guarda credenciales de Aryve cifradas con Fernet en LOGIN/{uid}."""
+    """Guarda credenciales de Aryve cifradas con Fernet en SQLite local y LOGIN/{uid}."""
     uname = uid.strip().lower()
     a_user = aryve_user.strip()
     a_pass = aryve_password
     enc = encrypt_aryve_secret(a_pass)
     _aryve_creds_cache[uname] = (a_user, a_pass)
+    nombre, rol = await asyncio.to_thread(_lookup_ek10_user_profile, uname, get_settings().ek10_user)
+    await asyncio.to_thread(_save_local_aryve_session, uname, a_user, a_pass, nombre, rol)
 
     def _save() -> None:
         try:
@@ -243,19 +510,25 @@ async def save_user_aryve_credentials(uid: str, aryve_user: str, aryve_password:
 
 
 async def get_user_aryve_credentials(uid: str | None) -> tuple[str, str]:
-    """Obtiene credenciales de Aryve del usuario autenticado (o fallback .env)."""
+    """Obtiene credenciales de Aryve del usuario autenticado (caché/SQLite, Firestore o .env)."""
     if uid:
         uname = uid.strip().lower()
         cached = _aryve_creds_cache.get(uname)
         if cached and cached[0] and cached[1]:
             return cached
 
+        local_sess = await asyncio.to_thread(_load_local_aryve_session, uname)
+        if local_sess:
+            pair = (local_sess[0], local_sess[1])
+            _aryve_creds_cache[uname] = pair
+            return pair
+
         def _read() -> tuple[str, str] | None:
             try:
                 db = FirebaseClient.get_db()
                 if db is None:
                     return None
-                snap = db.collection(FIRESTORE_LOGIN_COLLECTION).document(sanitizar_doc_id(uname)).get(timeout=8.0)
+                snap = db.collection(FIRESTORE_LOGIN_COLLECTION).document(sanitizar_doc_id(uname)).get(timeout=5.0)
                 if not snap.exists:
                     return None
                 d = snap.to_dict() or {}

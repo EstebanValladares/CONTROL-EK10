@@ -684,10 +684,10 @@ async function abrirMovimientos(
     <Teleport to="body">
       <div
         v-if="movModal.open"
-        class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-xs p-0 sm:p-4"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-3 sm:p-4"
         @click.self="movModal.open = false"
       >
-        <div class="w-full sm:max-w-5xl max-h-[88vh] bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+        <div class="w-full sm:max-w-5xl max-h-[86vh] sm:max-h-[88vh] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
           <div class="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-100 bg-slate-50/80">
             <div class="min-w-0">
               <h3 class="text-sm font-extrabold text-slate-900">{{ movModal.titulo }}</h3>

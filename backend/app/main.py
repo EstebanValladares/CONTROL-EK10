@@ -9,7 +9,11 @@ from redis.asyncio import Redis
 from app.api.v1 import health, jobs
 from app.core.config import get_settings
 from app.core.sqlite_store import init_sqlite_schema
+from app.modules.chat.router import router as chat_router
+from app.modules.escalatorias.router import router as escalatorias_router
 from app.modules.login.router import router as login_router
+from app.modules.mapeo.router import router as mapeo_router
+from app.modules.mapeo.service import iniciar_demonio_mapeo
 from app.modules.proyectos.router import router as proyectos_router
 from app.modules.usuarios.router import router as usuarios_router
 
@@ -19,6 +23,7 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     init_sqlite_schema()
+    iniciar_demonio_mapeo(30)
     app.state.redis = None
     app.state.arq_pool = None
     try:
@@ -70,3 +75,6 @@ app.include_router(jobs.router, prefix="/api/v1")
 app.include_router(login_router, prefix="/api/v1")
 app.include_router(proyectos_router, prefix="/api/v1")
 app.include_router(usuarios_router, prefix="/api/v1")
+app.include_router(escalatorias_router, prefix="/api/v1")
+app.include_router(mapeo_router, prefix="/api/v1")
+app.include_router(chat_router, prefix="/api/v1")
