@@ -16,6 +16,7 @@ from app.modules.login.router import router as login_router
 from app.modules.mapeo.router import router as mapeo_router
 from app.modules.mapeo.service import iniciar_demonio_mapeo
 from app.modules.orden_compra.router import router as orden_compra_router
+from app.modules.proveedores.router import router as proveedores_router
 from app.modules.proyectos.router import router as proyectos_router
 from app.modules.proyectos_gestion.router import router as proyectos_gestion_router
 from app.modules.usuarios.router import router as usuarios_router
@@ -83,4 +84,5 @@ app.include_router(mapeo_router, prefix="/api/v1")
 app.include_router(chat_router, prefix="/api/v1")
 app.include_router(ek9_ek10_router, prefix="/api/v1")
 app.include_router(orden_compra_router, prefix="/api/v1")
+app.include_router(proveedores_router, prefix="/api/v1")
 app.include_router(proyectos_gestion_router, prefix="/api/v1")

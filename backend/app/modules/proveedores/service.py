@@ -1,0 +1,417 @@
+"""Servicios de consulta de OC en EK10 (Aryve) y buscador de proveedores en EK9 (Sybase)."""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+import re
+import socket
+from typing import Any
+
+from app.core.sqlite_store import get_sqlite_conn
+from app.modules.orden_compra.service import buscar_centros_costo
+from app.modules.usuarios.automation.aryve_http import AryveHttpSession
+
+_SYBASE_CONFIGS: dict[str, dict[str, Any]] = {
+    "01": {
+        "clave": "01",
+        "nombre": "CONSTRUCCIONES ARYVE S.A. DE C.V.",
+        "host": "10.10.202.244",
+        "port": 2544,
+        "conn_str": (
+            "Driver={SQL Anywhere 11};"
+            "EngineName=especial_v9;"
+            "DatabaseName=EK_ADM01_11;"
+            "CommLinks=tcpip(host=10.10.202.244:2544);"
+            "UID=user_write;"
+            "PWD=writaryb0904##;"
+        ),
+    },
+    "14": {
+        "clave": "14",
+        "nombre": "GRUPO VELAS DIVISION CONSTRUCCION SA DE CV",
+        "host": "10.10.202.244",
+        "port": 2546,
+        "conn_str": (
+            "Driver={SQL Anywhere 11};"
+            "EngineName=servicio_v9;"
+            "DatabaseName=EK_ADM14_11;"
+            "CommLinks=tcpip(host=10.10.202.244:2546);"
+            "UID=user_write;"
+            "PWD=writaryb0904##;"
+        ),
+    },
+}
+
+
+def _limpiar_texto(val: Any) -> str:
+    if val is None:
+        return ""
+    return str(val).strip().replace("\ufffd", "Ñ")
+
+
+def _sybase_alcanzable(host: str, port: int, timeout: float = 1.5) -> bool:
+    try:
+        sock = socket.create_connection((host, port), timeout=timeout)
+        sock.close()
+        return True
+    except OSError:
+        return False
+
+
+def _serializar_oc_ek10(item: dict[str, Any]) -> dict[str, Any]:
+    cc = item.get("CentroCosto") or {}
+    comp = item.get("Compania") or {}
+    prov = item.get("Proveedor") or {}
+    tipo_doc = item.get("TipoDocumento") or item.get("TipoProceso") or {}
+    estatus = item.get("Estatus") or {}
+    moneda = item.get("Moneda") or item.get("MonedaBase") or {}
+    solicitante = item.get("Solicitante") or {}
+    comprador = item.get("Comprador") or {}
+
+    comp_clave = _limpiar_texto(comp.get("Clave"))
+    empresa_ek9 = "14" if comp_clave == "14" else ("01" if comp_clave == "01" else "")
+
+    return {
+        "id_oc": item.get("ID"),
+        "folio": _limpiar_texto(item.get("Folio")),
+        "fecha": _limpiar_texto(item.get("Fecha")),
+        "tipo_documento": {
+            "clave": _limpiar_texto(tipo_doc.get("Clave")),
+            "nombre": _limpiar_texto(tipo_doc.get("Nombre")),
+        },
+        "estatus": {
+            "clave": _limpiar_texto(estatus.get("Clave")),
+            "nombre": _limpiar_texto(estatus.get("Nombre")),
+        },
+        "total": float(item.get("Total") or 0),
+        "subtotal": float(item.get("SubTotal") or 0),
+        "moneda": _limpiar_texto(moneda.get("Clave") or moneda.get("Nombre")),
+        "centro_costo": {
+            "id": cc.get("ID"),
+            "clave": _limpiar_texto(cc.get("Clave")),
+            "nombre": _limpiar_texto(cc.get("Nombre")),
+        },
+        "compania": {
+            "id": comp.get("ID"),
+            "clave": comp_clave,
+            "nombre": _limpiar_texto(comp.get("Nombre")),
+            "rfc": _limpiar_texto(comp.get("Rfc") or comp.get("RFC")),
+        },
+        "empresa_ek9_sugerida": empresa_ek9,
+        "proveedor": {
+            "id": prov.get("ID"),
+            "clave": _limpiar_texto(prov.get("Clave")),
+            "nombre": _limpiar_texto(prov.get("Nombre")),
+            "nombre_completo": _limpiar_texto(prov.get("NombreCompleto") or prov.get("Nombre")),
+            "rfc": _limpiar_texto(prov.get("RFC") or prov.get("Rfc")),
+            "curp": _limpiar_texto(prov.get("CURP")),
+            "domicilio": _limpiar_texto(prov.get("Domicilio")),
+            "clave_ek9": _limpiar_texto(prov.get("ClaveEK9")),
+            "email": _limpiar_texto(prov.get("EmailPrincipal")),
+            "telefono": _limpiar_texto(prov.get("TelefonoPrincipal")),
+        },
+        "solicitante": _limpiar_texto(solicitante.get("NombreCompleto") or solicitante.get("Nombre")),
+        "comprador": _limpiar_texto(comprador.get("NombreCompleto") or comprador.get("Nombre")),
+    }
+
+
+def _score_oc(item: dict[str, Any], oc_q: str) -> int:
+    folio = _limpiar_texto(item.get("Folio")).upper()
+    q = oc_q.strip().upper()
+    if not q:
+        return 1
+    if folio == q:
+        return 100
+    # Quitar ceros a la izquierda tras guion (ej. EDA-00000001 vs EDA-1 o 1)
+    folio_sin_ceros = folio.split("-")[-1].lstrip("0") or "0"
+    q_sin_ceros = q.split("-")[-1].lstrip("0") or "0"
+    if folio.endswith(f"-{q}") or folio_sin_ceros == q_sin_ceros:
+        return 80
+    if q in folio:
+        return 50
+    return 0
+
+
+async def consultar_oc_ek10(
+    aryve_user: str,
+    aryve_pass: str,
+    obra: str = "",
+    oc: str = "",
+    id_centro_costo: int | None = None,
+) -> dict[str, Any]:
+    """Consulta OCs de una obra en EK10 (Aryve) y filtra por número/folio de OC sin traer insumos."""
+    obra_q = obra.strip()
+    oc_q = oc.strip()
+    if not id_centro_costo and not obra_q:
+        raise ValueError("Debes indicar la Obra (Centro de Costo).")
+
+    cc_seleccionado: dict[str, Any] | None = None
+    if not id_centro_costo:
+        ccs = await buscar_centros_costo(aryve_user, aryve_pass, obra_q)
+        if not ccs:
+            return {
+                "ok": False,
+                "mensaje": f"No se encontró ninguna obra que coincida con '{obra_q}'.",
+                "oc": None,
+                "coincidencias": [],
+            }
+        obra_upper = obra_q.upper()
+        exacto = next((c for c in ccs if _limpiar_texto(c.get("Clave")).upper() == obra_upper), None)
+        cc_seleccionado = exacto or ccs[0]
+        id_centro_costo = int(cc_seleccionado["ID"])
+
+    async with AryveHttpSession(aryve_user, aryve_pass) as api:
+        raw = await api.post_json(
+            "base/soc/OrdenesDeCompra/GetBP/GetAll/",
+            {"parametros": {"IdCentroCosto": id_centro_costo}},
+        )
+
+    items = raw if isinstance(raw, list) else (raw.get("Data") if isinstance(raw, dict) else [])
+    if not isinstance(items, list):
+        items = []
+
+    if oc_q:
+        puntuados = []
+        for it in items:
+            sc = _score_oc(it, oc_q)
+            if sc > 0:
+                puntuados.append((sc, it))
+        puntuados.sort(key=lambda x: (-x[0], -int(x[1].get("ID") or 0)))
+        coincidencias = [_serializar_oc_ek10(it) for _, it in puntuados[:25]]
+    else:
+        ordenados = sorted(items, key=lambda x: -int(x.get("ID") or 0))
+        coincidencias = [_serializar_oc_ek10(it) for it in ordenados[:25]]
+
+    if not coincidencias:
+        cc_label = _limpiar_texto(cc_seleccionado.get("Clave")) if cc_seleccionado else str(id_centro_costo)
+        return {
+            "ok": False,
+            "mensaje": f"No se encontró la OC '{oc_q}' en la obra {cc_label}.",
+            "oc": None,
+            "coincidencias": [],
+            "total_en_obra": len(items),
+        }
+
+    return {
+        "ok": True,
+        "mensaje": f"Se encontraron {len(coincidencias)} coincidencia(s).",
+        "oc": coincidencias[0],
+        "coincidencias": coincidencias,
+        "total_en_obra": len(items),
+    }
+
+
+def _consultar_ek9_sybase_sync(empresa_clave: str, query: str, limit: int) -> dict[str, Any]:
+    cfg = _SYBASE_CONFIGS.get(empresa_clave)
+    if not cfg:
+        return {"ok": False, "empresa": empresa_clave, "error": f"Empresa EK9 '{empresa_clave}' no soportada.", "items": []}
+
+    if not _sybase_alcanzable(cfg["host"], cfg["port"]):
+        return {
+            "ok": False,
+            "empresa": empresa_clave,
+            "error": f"Red Sybase EK9 ({cfg['host']}:{cfg['port']}) no accesible desde este entorno.",
+            "items": [],
+        }
+
+    import pyodbc
+
+    q = query.strip()
+    raw_tokens = [t.upper() for t in re.split(r"[\s,.;:/\-]+", q) if t.strip()]
+    stop_words = {"SA", "CV", "S", "A", "C", "V", "DE", "Y", "RL", "SC", "AC"}
+    tokens = [t for t in raw_tokens if len(t) >= 2 and t not in stop_words]
+    if not tokens:
+        tokens = [t for t in raw_tokens if t]
+    top_n = max(1, min(int(limit), 100))
+
+    where_clauses: list[str] = []
+    params: list[Any] = []
+    for tok in tokens:
+        like_tok = f"%{tok}%"
+        where_clauses.append(
+            "(UPPER(COALESCE(nombre, '')) LIKE ? "
+            "OR UPPER(COALESCE(nomcorto, '')) LIKE ? "
+            "OR UPPER(COALESCE(rfc, '')) LIKE ? "
+            "OR CAST(numpro AS VARCHAR(30)) LIKE ?)"
+        )
+        params.extend([like_tok, like_tok, like_tok, like_tok])
+
+    where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+    sql = f"""
+        SELECT TOP {top_n}
+            CAST(numpro AS VARCHAR(30)) AS numpro,
+            COALESCE(nombre, '') AS nombre,
+            COALESCE(nomcorto, '') AS nomcorto,
+            COALESCE(rfc, '') AS rfc,
+            COALESCE(curp, '') AS curp,
+            COALESCE(direccion, '') AS direccion,
+            COALESCE(ciudad, '') AS ciudad,
+            COALESCE(cp, '') AS cp,
+            COALESCE(cancelado, '') AS cancelado,
+            COALESCE(email, '') AS email,
+            COALESCE(telefono1, '') AS telefono,
+            COALESCE(persona_fisica, '') AS persona_fisica,
+            COALESCE(CAST(Id_ek10 AS VARCHAR(30)), '') AS id_ek10
+        FROM DBA.sp_proveedores
+        {where_sql}
+        ORDER BY
+            CASE WHEN COALESCE(cancelado, '') = 'A' THEN 0 ELSE 1 END,
+            numpro ASC
+    """
+
+    conn = pyodbc.connect(cfg["conn_str"], timeout=8, readonly=True)
+    try:
+        cur = conn.cursor()
+        rows = cur.execute(sql, tuple(params)).fetchall()
+        items: list[dict[str, Any]] = []
+        for r in rows:
+            est_raw = _limpiar_texto(r[8]).upper()
+            estatus_label = "Vigente" if est_raw == "A" else ("Cancelado" if est_raw == "C" else est_raw or "N/D")
+            items.append(
+                {
+                    "empresa": empresa_clave,
+                    "empresa_nombre": cfg["nombre"],
+                    "numpro": _limpiar_texto(r[0]),
+                    "nombre": _limpiar_texto(r[1]),
+                    "nomcorto": _limpiar_texto(r[2]),
+                    "rfc": _limpiar_texto(r[3]),
+                    "curp": _limpiar_texto(r[4]),
+                    "direccion": _limpiar_texto(r[5]),
+                    "ciudad": _limpiar_texto(r[6]),
+                    "cp": _limpiar_texto(r[7]),
+                    "estatus": estatus_label,
+                    "estatus_raw": est_raw,
+                    "email": _limpiar_texto(r[9]),
+                    "telefono": _limpiar_texto(r[10]),
+                    "persona_fisica": _limpiar_texto(r[11]).upper() == "S",
+                    "id_ek10": _limpiar_texto(r[12]),
+                }
+            )
+        return {"ok": True, "empresa": empresa_clave, "error": "", "items": items}
+    finally:
+        conn.close()
+
+
+async def buscar_proveedores_ek9(
+    empresa: str = "01",
+    query: str = "",
+    limit: int = 50,
+) -> dict[str, Any]:
+    """Busca proveedores en DBA.sp_proveedores de EK9 (01 Aryve, 14 Velas o AMBAS)."""
+    emp = empresa.strip().upper()
+    empresas = ["01", "14"] if emp == "AMBAS" else ([emp] if emp in _SYBASE_CONFIGS else ["01"])
+
+    resultados = await asyncio.gather(
+        *[asyncio.to_thread(_consultar_ek9_sybase_sync, e, query, limit) for e in empresas]
+    )
+
+    items: list[dict[str, Any]] = []
+    errores: list[str] = []
+    for res in resultados:
+        if res["ok"]:
+            items.extend(res["items"])
+        elif res["error"]:
+            errores.append(res["error"])
+
+    return {
+        "ok": len(items) > 0 or len(errores) == 0,
+        "total": len(items),
+        "items": items[:limit],
+        "errores": errores,
+    }
+
+
+def _ensure_mapeos_table() -> None:
+    with get_sqlite_conn() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS mapeos_oc_ek9 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                obra_clave TEXT NOT NULL,
+                folio_oc TEXT NOT NULL,
+                compania_clave TEXT NOT NULL DEFAULT '',
+                compania_nombre TEXT NOT NULL DEFAULT '',
+                ek10_prov_clave TEXT NOT NULL DEFAULT '',
+                ek10_prov_nombre TEXT NOT NULL DEFAULT '',
+                ek10_prov_rfc TEXT NOT NULL DEFAULT '',
+                ek9_empresa TEXT NOT NULL DEFAULT '',
+                ek9_numpro TEXT NOT NULL,
+                ek9_nombre TEXT NOT NULL DEFAULT '',
+                ek9_rfc TEXT NOT NULL DEFAULT '',
+                creado_por TEXT NOT NULL DEFAULT '',
+                actualizado_en TEXT NOT NULL,
+                UNIQUE(obra_clave, folio_oc, ek9_empresa, ek9_numpro)
+            )
+            """
+        )
+        conn.commit()
+
+
+def _guardar_mapeo_sync(payload: dict[str, Any], uid: str) -> dict[str, Any]:
+    _ensure_mapeos_table()
+    ahora = datetime.now(timezone.utc).isoformat()
+    with get_sqlite_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO mapeos_oc_ek9 (
+                obra_clave, folio_oc, compania_clave, compania_nombre,
+                ek10_prov_clave, ek10_prov_nombre, ek10_prov_rfc,
+                ek9_empresa, ek9_numpro, ek9_nombre, ek9_rfc,
+                creado_por, actualizado_en
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(obra_clave, folio_oc, ek9_empresa, ek9_numpro)
+            DO UPDATE SET
+                compania_clave = excluded.compania_clave,
+                compania_nombre = excluded.compania_nombre,
+                ek10_prov_clave = excluded.ek10_prov_clave,
+                ek10_prov_nombre = excluded.ek10_prov_nombre,
+                ek10_prov_rfc = excluded.ek10_prov_rfc,
+                ek9_nombre = excluded.ek9_nombre,
+                ek9_rfc = excluded.ek9_rfc,
+                creado_por = excluded.creado_por,
+                actualizado_en = excluded.actualizado_en
+            """,
+            (
+                _limpiar_texto(payload.get("obra_clave")),
+                _limpiar_texto(payload.get("folio_oc")),
+                _limpiar_texto(payload.get("compania_clave")),
+                _limpiar_texto(payload.get("compania_nombre")),
+                _limpiar_texto(payload.get("ek10_prov_clave")),
+                _limpiar_texto(payload.get("ek10_prov_nombre")),
+                _limpiar_texto(payload.get("ek10_prov_rfc")),
+                _limpiar_texto(payload.get("ek9_empresa")),
+                _limpiar_texto(payload.get("ek9_numpro")),
+                _limpiar_texto(payload.get("ek9_nombre")),
+                _limpiar_texto(payload.get("ek9_rfc")),
+                uid,
+                ahora,
+            ),
+        )
+        conn.commit()
+    return {
+        "ok": True,
+        "mensaje": f"Mapeado {payload.get('ek10_prov_clave') or payload.get('folio_oc')} → EK9 #{payload.get('ek9_numpro')}",
+        "actualizado_en": ahora,
+    }
+
+
+async def guardar_mapeo_oc_ek9(payload: dict[str, Any], uid: str) -> dict[str, Any]:
+    if not _limpiar_texto(payload.get("ek9_numpro")):
+        raise ValueError("Selecciona un proveedor de EK9 (numpro) para mapear.")
+    if not _limpiar_texto(payload.get("folio_oc")):
+        raise ValueError("Consulta primero una OC de EK10 para mapear.")
+    return await asyncio.to_thread(_guardar_mapeo_sync, payload, uid)
+
+
+def _listar_mapeos_sync(limit: int = 20) -> list[dict[str, Any]]:
+    _ensure_mapeos_table()
+    with get_sqlite_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM mapeos_oc_ek9 ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+async def listar_mapeos_oc_ek9(limit: int = 20) -> list[dict[str, Any]]:
+    return await asyncio.to_thread(_listar_mapeos_sync, limit)
