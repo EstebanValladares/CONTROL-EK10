@@ -262,34 +262,42 @@ function formatHora(iso: string): string {
   }
 }
 
+function formatMarkdownBasico(texto: string): string {
+  const escaped = (texto || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+  return escaped.replace(/\*\*(.+?)\*\*/g, '<strong class="font-semibold text-slate-900">$1</strong>')
+}
+
 onMounted(() => {
   void cargarEstado()
 })
 </script>
 
 <template>
-  <div class="max-w-5xl mx-auto">
+  <div class="w-full">
     <!-- Cargando -->
     <div
       v-if="cargandoEstado"
       class="rounded-2xl border border-slate-200 bg-white shadow-sm p-10 flex flex-col items-center justify-center gap-3 text-slate-500"
     >
       <Loader2 :size="24" class="animate-spin text-violet-600" />
-      <p class="text-sm font-medium">Conectando espejo con Puffy Web...</p>
+      <p class="text-sm font-medium">Conectando con el asistente...</p>
     </div>
 
-    <!-- ==================== LOGIN ESPEJO DE PUFFY ==================== -->
+    <!-- ==================== LOGIN DE ASISTENTE ==================== -->
     <section
       v-else-if="!conectado"
-      class="max-w-md mx-auto rounded-2xl border border-slate-200 bg-white shadow-sm p-5 sm:p-7 space-y-5"
+      class="max-w-md mx-auto mt-4 rounded-2xl border border-slate-200 bg-white shadow-sm p-5 sm:p-7 space-y-5"
     >
       <div class="flex items-center gap-3">
         <div class="h-11 w-11 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center shadow-sm">
           <Bot :size="22" />
         </div>
         <div>
-          <h1 class="text-base font-bold text-slate-900">Puffy Web · Espejo</h1>
-          <p class="text-xs text-slate-500">Inicia sesión con tu usuario real de Puffy</p>
+          <h1 class="text-base font-bold text-slate-900">Asistente Puffy</h1>
+          <p class="text-xs text-slate-500">Inicia sesión para continuar</p>
         </div>
       </div>
 
@@ -344,23 +352,23 @@ onMounted(() => {
       </form>
     </section>
 
-    <!-- ==================== PANEL ESPEJO PUFFY WEB ==================== -->
+    <!-- ==================== PANEL ASISTENTE PUFFY ==================== -->
     <section
       v-else
-      class="rounded-2xl border border-slate-200 bg-white shadow-sm flex flex-col h-[calc(100dvh-160px)] min-h-[480px] overflow-hidden"
+      class="rounded-2xl border border-slate-200 bg-white shadow-sm flex flex-col h-[calc(100dvh-145px)] min-h-[500px] overflow-hidden"
     >
-      <!-- Header con Campana, Nueva conversación y Persona -->
-      <header class="relative flex flex-wrap items-center justify-between gap-2 px-3.5 sm:px-4 py-2.5 border-b border-slate-100 bg-slate-50/70">
+      <!-- Header limpio sin usuario ni "Puffy Web" -->
+      <header class="relative flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-100 bg-white">
         <div class="flex items-center gap-2.5 min-w-0">
-          <div class="h-9 w-9 rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center shrink-0">
+          <div class="h-9 w-9 rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
             <Bot :size="18" />
           </div>
-          <div class="min-w-0">
-            <div class="flex items-center gap-1.5">
-              <h2 class="text-sm font-bold text-slate-900">Puffy Web</h2>
-              <span class="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
-            </div>
-            <p class="text-[11px] text-slate-500 truncate">{{ nombrePerfil }}</p>
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-bold text-slate-900">Asistente Puffy</h2>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold">
+              <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              En línea
+            </span>
           </div>
         </div>
 
@@ -431,17 +439,17 @@ onMounted(() => {
             </div>
           </div>
 
-          <!-- Persona (btn-persona) -->
+          <!-- Cuenta (solo avatar compacto) -->
           <div class="relative">
             <button
               type="button"
-              class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 cursor-pointer"
+              title="Opciones de cuenta"
+              class="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50 p-1 cursor-pointer"
               @click="showPersonaMenu = !showPersonaMenu; showCampana = false"
             >
               <span class="h-6 w-6 rounded-md bg-violet-100 text-violet-700 font-bold flex items-center justify-center text-[11px]">
                 {{ inicialPerfil }}
               </span>
-              <span class="hidden md:inline max-w-[130px] truncate">{{ nombrePerfil }}</span>
             </button>
 
             <div
@@ -567,14 +575,19 @@ onMounted(() => {
             :class="m.rol === 'user' ? 'items-end' : 'items-start'"
           >
             <div
-              class="max-w-[88%] sm:max-w-[78%] rounded-2xl px-3.5 py-2.5 text-sm shadow-xs"
+              class="max-w-[90%] sm:max-w-[75%] rounded-2xl px-4 py-3 text-sm shadow-xs"
               :class="
                 m.rol === 'user'
-                  ? 'bg-indigo-600 text-white rounded-br-sm'
-                  : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
+                  ? 'bg-gradient-to-br from-violet-600 to-indigo-600 text-white rounded-br-sm'
+                  : 'bg-white border border-slate-200/90 text-slate-800 rounded-bl-sm'
               "
             >
-              <p class="whitespace-pre-wrap break-words leading-relaxed">{{ m.texto }}</p>
+              <p
+                v-if="m.rol === 'puffy'"
+                class="whitespace-pre-wrap break-words leading-relaxed"
+                v-html="formatMarkdownBasico(m.texto)"
+              />
+              <p v-else class="whitespace-pre-wrap break-words leading-relaxed">{{ m.texto }}</p>
 
               <div v-if="m.acciones && m.acciones.length" class="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
                 <button
