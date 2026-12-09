@@ -8,11 +8,15 @@ from pydantic import BaseModel, Field
 
 from app.modules.login.service import SESSION_COOKIE_NAME, extract_uid_from_request
 from app.modules.puffy.service import (
+    puffy_apartados,
+    puffy_cambiar_clave,
     puffy_chat,
     puffy_confirmar_accion,
     puffy_entrar,
     puffy_estado,
     puffy_limpiar_historial,
+    puffy_marcar_avisos_leidas,
+    puffy_nueva_conversacion,
     puffy_salir,
 )
 
@@ -30,6 +34,15 @@ class PuffyChatPayload(BaseModel):
 
 class PuffyConfirmarPayload(BaseModel):
     seleccion: Any = None
+
+
+class PuffyAvisosLeidasPayload(BaseModel):
+    ids: list[Any] = Field(default_factory=list)
+
+
+class PuffyCambiarClavePayload(BaseModel):
+    actual: str = Field(..., min_length=1, max_length=200)
+    nueva: str = Field(..., min_length=1, max_length=200)
 
 
 @router.get("/estado")
@@ -103,3 +116,61 @@ async def delete_puffy_historial(
 ):
     uid = extract_uid_from_request(authorization, session_cookie)
     return await puffy_limpiar_historial(uid)
+
+
+@router.post("/nueva")
+async def post_puffy_nueva(
+    authorization: str | None = Header(default=None),
+    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+):
+    uid = extract_uid_from_request(authorization, session_cookie)
+    try:
+        return await puffy_nueva_conversacion(uid)
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/apartados")
+async def get_puffy_apartados(
+    authorization: str | None = Header(default=None),
+    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+):
+    uid = extract_uid_from_request(authorization, session_cookie)
+    try:
+        return await puffy_apartados(uid)
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/avisos/leidas")
+async def post_puffy_avisos_leidas(
+    payload: PuffyAvisosLeidasPayload,
+    authorization: str | None = Header(default=None),
+    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+):
+    uid = extract_uid_from_request(authorization, session_cookie)
+    try:
+        return await puffy_marcar_avisos_leidas(uid, payload.ids)
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/cambiar-clave")
+async def post_puffy_cambiar_clave(
+    payload: PuffyCambiarClavePayload,
+    authorization: str | None = Header(default=None),
+    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+):
+    uid = extract_uid_from_request(authorization, session_cookie)
+    try:
+        return await puffy_cambiar_clave(uid, payload.actual, payload.nueva)
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

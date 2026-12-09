@@ -94,3 +94,37 @@ export function postPuffyConfirmarAccion(
 export function deletePuffyHistorial(): Promise<{ ok: boolean; eliminados: number }> {
   return requestJson('/puffy/historial', { method: 'DELETE' })
 }
+
+export function postPuffyNueva(): Promise<{ ok: boolean; mensaje: string }> {
+  return requestJson('/puffy/nueva', { method: 'POST' })
+}
+
+export interface PuffyApartadosResp {
+  ok: boolean
+  avisos: {
+    no_leidas: number
+    avisos: Record<string, any>[]
+  }
+  acciones: PuffyAccion[]
+  notas: Record<string, any>[]
+  bitacora: Record<string, any>[]
+  actividades: Record<string, any>[]
+}
+
+export function getPuffyApartados(): Promise<PuffyApartadosResp> {
+  return requestJson<PuffyApartadosResp>('/puffy/apartados')
+}
+
+export function postPuffyAvisosLeidas(ids: Array<string | number>): Promise<Record<string, any>> {
+  return requestJson('/puffy/avisos/leidas', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  })
+}
+
+export function postPuffyCambiarClave(actual: string, nueva: string): Promise<{ ok: boolean; mensaje: string }> {
+  return requestJson('/puffy/cambiar-clave', {
+    method: 'POST',
+    body: JSON.stringify({ actual, nueva }),
+  })
+}

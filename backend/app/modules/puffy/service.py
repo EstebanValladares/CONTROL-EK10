@@ -367,3 +367,114 @@ async def puffy_confirmar_accion(
 async def puffy_limpiar_historial(ek10_uid: str) -> dict[str, Any]:
     eliminados = await asyncio.to_thread(_limpiar_historial_sync, ek10_uid)
     return {"ok": True, "eliminados": eliminados}
+
+
+async def puffy_nueva_conversacion(ek10_uid: str) -> dict[str, Any]:
+    sesion = await asyncio.to_thread(_leer_sesion_sync, ek10_uid)
+    if not sesion or not sesion.get("cookies"):
+        raise PermissionError("Sesión de Puffy no iniciada.")
+
+    base = _base_url()
+    headers = _headers(base)
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        client.cookies.update(sesion["cookies"])
+        res = await client.post(f"{base}/api/chat/nueva", headers=headers)
+        if res.status_code == 401:
+            await asyncio.to_thread(_borrar_sesion_sync, ek10_uid)
+            raise PermissionError("Tu sesión en Puffy expiró. Vuelve a iniciar sesión.")
+        if res.status_code != 200:
+            raise RuntimeError(_extraer_error(res, f"No se pudo iniciar nueva conversación (HTTP {res.status_code})."))
+
+    await asyncio.to_thread(_limpiar_historial_sync, ek10_uid)
+    return {"ok": True, "mensaje": "Nueva conversación iniciada en Puffy."}
+
+
+async def puffy_apartados(ek10_uid: str) -> dict[str, Any]:
+    sesion = await asyncio.to_thread(_leer_sesion_sync, ek10_uid)
+    if not sesion or not sesion.get("cookies"):
+        raise PermissionError("Sesión de Puffy no iniciada.")
+
+    base = _base_url()
+    headers = _headers(base)
+
+    async def _fetch(client: httpx.AsyncClient, path: str, default: Any) -> Any:
+        try:
+            r = await client.get(f"{base}{path}", headers=headers, timeout=10.0)
+            if r.status_code == 401:
+                raise PermissionError("Tu sesión en Puffy expiró. Vuelve a iniciar sesión.")
+            if r.status_code == 200:
+                return r.json()
+        except PermissionError:
+            raise
+        except Exception:
+            pass
+        return default
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        client.cookies.update(sesion["cookies"])
+        try:
+            avisos, acciones, notas, bitacora, actividades = await asyncio.gather(
+                _fetch(client, "/api/avisos", {"no_leidas": 0, "avisos": []}),
+                _fetch(client, "/api/acciones", []),
+                _fetch(client, "/api/notas", []),
+                _fetch(client, "/api/bitacora", []),
+                _fetch(client, "/api/actividades", []),
+            )
+        except PermissionError:
+            await asyncio.to_thread(_borrar_sesion_sync, ek10_uid)
+            raise
+
+    return {
+        "ok": True,
+        "avisos": avisos if isinstance(avisos, dict) else {"no_leidas": 0, "avisos": []},
+        "acciones": acciones if isinstance(acciones, list) else [],
+        "notas": notas if isinstance(notas, list) else [],
+        "bitacora": bitacora if isinstance(bitacora, list) else [],
+        "actividades": actividades if isinstance(actividades, list) else [],
+    }
+
+
+async def puffy_marcar_avisos_leidas(ek10_uid: str, ids: list[Any]) -> dict[str, Any]:
+    sesion = await asyncio.to_thread(_leer_sesion_sync, ek10_uid)
+    if not sesion or not sesion.get("cookies"):
+        raise PermissionError("Sesión de Puffy no iniciada.")
+
+    base = _base_url()
+    headers = _headers(base)
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        client.cookies.update(sesion["cookies"])
+        res = await client.post(
+            f"{base}/api/avisos/leidas",
+            json={"ids": ids},
+            headers=headers,
+        )
+        if res.status_code == 401:
+            await asyncio.to_thread(_borrar_sesion_sync, ek10_uid)
+            raise PermissionError("Tu sesión en Puffy expiró.")
+        if res.status_code != 200:
+            raise RuntimeError(_extraer_error(res, f"Error marcando avisos (HTTP {res.status_code})."))
+        return res.json() if isinstance(res.json(), dict) else {"ok": True}
+
+
+async def puffy_cambiar_clave(ek10_uid: str, actual: str, nueva: str) -> dict[str, Any]:
+    sesion = await asyncio.to_thread(_leer_sesion_sync, ek10_uid)
+    if not sesion or not sesion.get("cookies"):
+        raise PermissionError("Sesión de Puffy no iniciada.")
+    if not actual or not nueva:
+        raise ValueError("Ingresa la contraseña actual y la nueva.")
+
+    base = _base_url()
+    headers = _headers(base)
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        client.cookies.update(sesion["cookies"])
+        res = await client.post(
+            f"{base}/api/clave",
+            json={"actual": actual, "nueva": nueva},
+            headers=headers,
+        )
+        if res.status_code == 401:
+            await asyncio.to_thread(_borrar_sesion_sync, ek10_uid)
+            raise PermissionError("Tu sesión en Puffy expiró.")
+        if res.status_code != 200:
+            raise RuntimeError(_extraer_error(res, f"No se pudo cambiar la contraseña (HTTP {res.status_code})."))
+    return {"ok": True, "mensaje": "Contraseña actualizada en Puffy."}

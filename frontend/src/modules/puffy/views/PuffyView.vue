@@ -1,32 +1,66 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import {
+  Bell,
+  BookOpen,
   Bot,
+  CalendarCheck,
   CheckCircle2,
   Eye,
   EyeOff,
+  KeyRound,
   Loader2,
   LogOut,
+  MessageSquarePlus,
+  RefreshCw,
   Send,
   Sparkles,
-  Trash2,
+  StickyNote,
+  Zap,
 } from 'lucide-vue-next'
 import {
-  deletePuffyHistorial,
+  getPuffyApartados,
   getPuffyEstado,
+  postPuffyAvisosLeidas,
+  postPuffyCambiarClave,
   postPuffyChat,
   postPuffyConfirmarAccion,
   postPuffyEntrar,
+  postPuffyNueva,
   postPuffySalir,
   type PuffyAccion,
+  type PuffyApartadosResp,
   type PuffyMensaje,
 } from '../api'
+
+type SeccionId = 'platicar' | 'notas' | 'bitacora' | 'actividades' | 'acciones'
 
 const cargandoEstado = ref(true)
 const conectado = ref(false)
 const puffyUsuario = ref('')
 const perfil = ref<Record<string, any> | null>(null)
 const mensajes = ref<PuffyMensaje[]>([])
+const seccionActiva = ref<SeccionId>('platicar')
+
+// Apartados extraídos del servidor de Puffy
+const apartados = ref<PuffyApartadosResp>({
+  ok: true,
+  avisos: { no_leidas: 0, avisos: [] },
+  acciones: [],
+  notas: [],
+  bitacora: [],
+  actividades: [],
+})
+const cargandoApartados = ref(false)
+const showCampana = ref(false)
+const showPersonaMenu = ref(false)
+
+// Cambiar contraseña
+const showCambiarClave = ref(false)
+const claveActual = ref('')
+const claveNueva = ref('')
+const claveLoading = ref(false)
+const claveMsg = ref<{ type: 'ok' | 'err'; text: string } | null>(null)
 
 // Login espejo
 const loginUsuario = ref('')
@@ -38,6 +72,7 @@ const loginError = ref('')
 // Chat espejo
 const textoNuevo = ref('')
 const enviando = ref(false)
+const nuevaLoading = ref(false)
 const chatError = ref('')
 const confirmandoAccionId = ref<string | number | null>(null)
 const chatScrollRef = ref<HTMLElement | null>(null)
@@ -48,11 +83,25 @@ const nombrePerfil = computed(() => {
   return String(p.nombre || p.usuario || puffyUsuario.value || 'Usuario Puffy')
 })
 
+const inicialPerfil = computed(() => nombrePerfil.value.trim().charAt(0).toUpperCase() || 'P')
+const noLeidas = computed(() => Number(apartados.value.avisos?.no_leidas || 0))
+const listaAvisos = computed(() => apartados.value.avisos?.avisos || [])
+
 async function scrollAlFondo() {
   await nextTick()
   const el = chatScrollRef.value
-  if (el) {
-    el.scrollTop = el.scrollHeight
+  if (el) el.scrollTop = el.scrollHeight
+}
+
+async function cargarApartados() {
+  if (!conectado.value) return
+  cargandoApartados.value = true
+  try {
+    apartados.value = await getPuffyApartados()
+  } catch {
+    // ignore transient errors
+  } finally {
+    cargandoApartados.value = false
   }
 }
 
@@ -64,6 +113,9 @@ async function cargarEstado() {
     puffyUsuario.value = res.puffy_usuario || ''
     perfil.value = res.perfil
     mensajes.value = res.mensajes || []
+    if (res.conectado) {
+      void cargarApartados()
+    }
     await scrollAlFondo()
   } catch (err) {
     chatError.value = err instanceof Error ? err.message : 'No se pudo verificar sesión de Puffy.'
@@ -86,6 +138,7 @@ async function handleEntrar() {
     perfil.value = res.perfil
     mensajes.value = res.mensajes || []
     loginClave.value = ''
+    void cargarApartados()
     await scrollAlFondo()
   } catch (err) {
     loginError.value = err instanceof Error ? err.message : 'No se pudo iniciar sesión en Puffy.'
@@ -95,10 +148,27 @@ async function handleEntrar() {
 }
 
 async function handleSalir() {
+  showPersonaMenu.value = false
+  showCampana.value = false
   await postPuffySalir().catch(() => {})
   conectado.value = false
   puffyUsuario.value = ''
   perfil.value = null
+}
+
+async function handleNuevaConversacion() {
+  if (nuevaLoading.value) return
+  nuevaLoading.value = true
+  chatError.value = ''
+  try {
+    await postPuffyNueva()
+    mensajes.value = []
+    seccionActiva.value = 'platicar'
+  } catch (err) {
+    chatError.value = err instanceof Error ? err.message : 'No se pudo iniciar nueva conversación.'
+  } finally {
+    nuevaLoading.value = false
+  }
 }
 
 async function handleEnviar() {
@@ -110,6 +180,7 @@ async function handleEnviar() {
     const res = await postPuffyChat(txt)
     textoNuevo.value = ''
     mensajes.value = [...mensajes.value, res.usuario_msg, res.puffy_msg]
+    void cargarApartados()
     await scrollAlFondo()
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Error enviando mensaje a Puffy.'
@@ -129,6 +200,7 @@ async function handleConfirmarAccion(accion: PuffyAccion) {
   try {
     const res = await postPuffyConfirmarAccion(accion.id)
     mensajes.value = [...mensajes.value, res.puffy_msg]
+    void cargarApartados()
     await scrollAlFondo()
   } catch (err) {
     chatError.value = err instanceof Error ? err.message : 'No se pudo confirmar la acción.'
@@ -137,9 +209,41 @@ async function handleConfirmarAccion(accion: PuffyAccion) {
   }
 }
 
-async function handleLimpiarHistorial() {
-  await deletePuffyHistorial().catch(() => {})
-  mensajes.value = []
+async function marcarAvisoLeido(aviso: Record<string, any>) {
+  if (!aviso.id || aviso.leida) return
+  aviso.leida = true
+  try {
+    const r = await postPuffyAvisosLeidas([aviso.id])
+    if (typeof r.no_leidas === 'number') {
+      apartados.value.avisos.no_leidas = r.no_leidas
+    } else {
+      apartados.value.avisos.no_leidas = Math.max(0, noLeidas.value - 1)
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function handleCambiarClave() {
+  claveMsg.value = null
+  if (!claveActual.value || !claveNueva.value) {
+    claveMsg.value = { type: 'err', text: 'Completa ambas contraseñas.' }
+    return
+  }
+  claveLoading.value = true
+  try {
+    const res = await postPuffyCambiarClave(claveActual.value, claveNueva.value)
+    claveMsg.value = { type: 'ok', text: res.mensaje }
+    claveActual.value = ''
+    claveNueva.value = ''
+  } catch (err) {
+    claveMsg.value = {
+      type: 'err',
+      text: err instanceof Error ? err.message : 'Error al cambiar contraseña.',
+    }
+  } finally {
+    claveLoading.value = false
+  }
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -164,7 +268,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="max-w-4xl mx-auto">
+  <div class="max-w-5xl mx-auto">
     <!-- Cargando -->
     <div
       v-if="cargandoEstado"
@@ -240,130 +344,341 @@ onMounted(() => {
       </form>
     </section>
 
-    <!-- ==================== CHAT ESPEJO CON PUFFY ==================== -->
+    <!-- ==================== PANEL ESPEJO PUFFY WEB ==================== -->
     <section
       v-else
-      class="rounded-2xl border border-slate-200 bg-white shadow-sm flex flex-col h-[calc(100dvh-165px)] min-h-[460px] overflow-hidden"
+      class="rounded-2xl border border-slate-200 bg-white shadow-sm flex flex-col h-[calc(100dvh-160px)] min-h-[480px] overflow-hidden"
     >
-      <!-- Header del chat -->
-      <header class="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-100 bg-slate-50/60">
+      <!-- Header con Campana, Nueva conversación y Persona -->
+      <header class="relative flex flex-wrap items-center justify-between gap-2 px-3.5 sm:px-4 py-2.5 border-b border-slate-100 bg-slate-50/70">
         <div class="flex items-center gap-2.5 min-w-0">
           <div class="h-9 w-9 rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center shrink-0">
             <Bot :size="18" />
           </div>
           <div class="min-w-0">
             <div class="flex items-center gap-1.5">
-              <h2 class="text-sm font-bold text-slate-900">Puffy Asistente</h2>
+              <h2 class="text-sm font-bold text-slate-900">Puffy Web</h2>
               <span class="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
             </div>
-            <p class="text-[11px] text-slate-500 truncate">Sesión: {{ nombrePerfil }}</p>
+            <p class="text-[11px] text-slate-500 truncate">{{ nombrePerfil }}</p>
           </div>
         </div>
 
         <div class="flex items-center gap-1.5 shrink-0">
-          <button
-            v-if="mensajes.length"
-            type="button"
-            title="Limpiar historial local"
-            class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 cursor-pointer"
-            @click="handleLimpiarHistorial"
-          >
-            <Trash2 :size="13" />
-            <span class="hidden sm:inline">Limpiar</span>
-          </button>
-
+          <!-- Nueva conversación -->
           <button
             type="button"
-            title="Cerrar sesión en Puffy"
-            class="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 px-2.5 py-1.5 text-xs font-semibold text-rose-700 cursor-pointer"
-            @click="handleSalir"
+            :disabled="nuevaLoading"
+            title="Nueva conversación"
+            class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
+            @click="handleNuevaConversacion"
           >
-            <LogOut :size="13" />
-            <span>Salir</span>
+            <Loader2 v-if="nuevaLoading" :size="13" class="animate-spin" />
+            <MessageSquarePlus v-else :size="13" class="text-violet-600" />
+            <span class="hidden sm:inline">Nueva conversación</span>
           </button>
-        </div>
-      </header>
 
-      <!-- Mensajes -->
-      <div ref="chatScrollRef" class="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-3 bg-slate-50/30">
-        <div
-          v-if="!mensajes.length"
-          class="h-full flex flex-col items-center justify-center text-center px-4 text-slate-400"
-        >
-          <Sparkles :size="28" class="text-violet-300 mb-2" />
-          <p class="text-sm font-semibold text-slate-600">¡Hola! Ya estás conectado a Puffy</p>
-          <p class="text-xs text-slate-400 mt-1 max-w-sm">
-            Escríbele cualquier consulta o instrucción igual que en Puffy Web y verás su respuesta aquí.
-          </p>
-        </div>
-
-        <div
-          v-for="m in mensajes"
-          :key="m.id"
-          class="flex flex-col"
-          :class="m.rol === 'user' ? 'items-end' : 'items-start'"
-        >
-          <div
-            class="max-w-[88%] sm:max-w-[78%] rounded-2xl px-3.5 py-2.5 text-sm shadow-xs"
-            :class="
-              m.rol === 'user'
-                ? 'bg-indigo-600 text-white rounded-br-sm'
-                : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
-            "
+          <!-- Refrescar apartados -->
+          <button
+            type="button"
+            title="Actualizar datos de Puffy"
+            class="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 cursor-pointer"
+            @click="cargarApartados"
           >
-            <p class="whitespace-pre-wrap break-words leading-relaxed">{{ m.texto }}</p>
+            <RefreshCw :size="14" :class="cargandoApartados ? 'animate-spin text-violet-600' : ''" />
+          </button>
 
-            <!-- Botones de acción si Puffy devolvió acciones pendientes -->
-            <div v-if="m.acciones && m.acciones.length" class="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
-              <button
-                v-for="(acc, idx) in m.acciones"
-                :key="acc.id ?? idx"
-                type="button"
-                :disabled="!acc.id || confirmandoAccionId !== null"
-                class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
-                @click="handleConfirmarAccion(acc)"
+          <!-- Campana (btn-campana) -->
+          <div class="relative">
+            <button
+              type="button"
+              title="Notificaciones"
+              class="relative p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
+              @click="showCampana = !showCampana; showPersonaMenu = false"
+            >
+              <Bell :size="15" />
+              <span
+                v-if="noLeidas > 0"
+                class="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center"
               >
-                <Loader2 v-if="confirmandoAccionId === acc.id" :size="12" class="animate-spin" />
-                <CheckCircle2 v-else :size="12" />
-                <span>Confirmar acción{{ acc.id ? ` #${acc.id}` : '' }}</span>
+                {{ noLeidas }}
+              </span>
+            </button>
+
+            <div
+              v-if="showCampana"
+              class="absolute right-0 mt-2 w-72 sm:w-80 rounded-xl border border-slate-200 bg-white shadow-xl z-30 p-3 space-y-2"
+            >
+              <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                <span class="text-xs font-bold text-slate-800">Notificaciones ({{ noLeidas }})</span>
+                <button type="button" class="text-[11px] text-slate-400 hover:text-slate-600 cursor-pointer" @click="showCampana = false">
+                  Cerrar
+                </button>
+              </div>
+              <div v-if="listaAvisos.length" class="max-h-60 overflow-y-auto space-y-1.5">
+                <div
+                  v-for="(av, i) in listaAvisos"
+                  :key="av.id ?? i"
+                  class="rounded-lg p-2 text-xs border cursor-pointer transition-colors"
+                  :class="av.leida ? 'bg-slate-50 border-slate-100 text-slate-500' : 'bg-violet-50 border-violet-200 text-slate-800'"
+                  @click="marcarAvisoLeido(av)"
+                >
+                  <p class="font-semibold">{{ av.titulo || av.tipo || 'Aviso' }}</p>
+                  <p class="text-[11px] mt-0.5">{{ av.mensaje || av.texto || JSON.stringify(av) }}</p>
+                </div>
+              </div>
+              <p v-else class="text-xs text-slate-400 text-center py-4">Sin notificaciones.</p>
+            </div>
+          </div>
+
+          <!-- Persona (btn-persona) -->
+          <div class="relative">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 cursor-pointer"
+              @click="showPersonaMenu = !showPersonaMenu; showCampana = false"
+            >
+              <span class="h-6 w-6 rounded-md bg-violet-100 text-violet-700 font-bold flex items-center justify-center text-[11px]">
+                {{ inicialPerfil }}
+              </span>
+              <span class="hidden md:inline max-w-[130px] truncate">{{ nombrePerfil }}</span>
+            </button>
+
+            <div
+              v-if="showPersonaMenu"
+              class="absolute right-0 mt-2 w-64 rounded-xl border border-slate-200 bg-white shadow-xl z-30 p-3 space-y-2.5 text-xs"
+            >
+              <div class="border-b border-slate-100 pb-2">
+                <p class="font-bold text-slate-900">{{ nombrePerfil }}</p>
+                <p class="text-slate-500 font-mono text-[11px]">{{ perfil?.usuario || puffyUsuario }}</p>
+                <p v-if="perfil?.rol" class="text-[11px] text-violet-700 font-semibold mt-0.5 uppercase">
+                  Rol: {{ perfil.rol }}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-slate-50 text-slate-700 font-medium cursor-pointer"
+                @click="showCambiarClave = !showCambiarClave; showPersonaMenu = false"
+              >
+                <KeyRound :size="14" />
+                <span>Cambiar contraseña</span>
+              </button>
+              <button
+                type="button"
+                class="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-rose-50 text-rose-700 font-semibold cursor-pointer"
+                @click="handleSalir"
+              >
+                <LogOut :size="14" />
+                <span>Salir de Puffy</span>
               </button>
             </div>
           </div>
-          <span class="text-[10px] text-slate-400 mt-1 px-1">{{ formatHora(m.creado_en) }}</span>
         </div>
+      </header>
 
-        <div v-if="enviando" class="flex items-start">
-          <div class="rounded-2xl rounded-bl-sm bg-white border border-slate-200 px-3.5 py-2.5 text-xs text-slate-500 inline-flex items-center gap-2">
-            <Loader2 :size="13" class="animate-spin text-violet-600" />
-            <span>Puffy está pensando...</span>
-          </div>
-        </div>
+      <!-- Barra de apartados (Platicar, Notas, Bitácora, Actividades, Acciones) -->
+      <div class="flex items-center gap-1.5 px-3.5 py-2 border-b border-slate-100 bg-white overflow-x-auto">
+        <button
+          v-for="tab in [
+            { id: 'platicar', label: 'Platicar', icon: Sparkles, count: 0 },
+            { id: 'acciones', label: 'Acciones', icon: Zap, count: apartados.acciones.length },
+            { id: 'notas', label: 'Notas', icon: StickyNote, count: apartados.notas.length },
+            { id: 'bitacora', label: 'Bitácora', icon: BookOpen, count: apartados.bitacora.length },
+            { id: 'actividades', label: 'Actividades', icon: CalendarCheck, count: apartados.actividades.length },
+          ] as const"
+          :key="tab.id"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
+          :class="
+            seccionActiva === tab.id
+              ? 'bg-violet-600 text-white'
+              : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+          "
+          @click="seccionActiva = tab.id"
+        >
+          <component :is="tab.icon" :size="13" />
+          <span>{{ tab.label }}</span>
+          <span
+            v-if="tab.count > 0"
+            class="px-1.5 py-0.2 rounded-full text-[10px] font-bold"
+            :class="seccionActiva === tab.id ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'"
+          >
+            {{ tab.count }}
+          </span>
+        </button>
       </div>
 
-      <!-- Error de chat -->
-      <p v-if="chatError" class="mx-3.5 mb-2 rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
-        {{ chatError }}
-      </p>
-
-      <!-- Input -->
-      <form class="p-3 border-t border-slate-100 bg-white flex items-end gap-2" @submit.prevent="handleEnviar">
-        <textarea
-          v-model="textoNuevo"
-          rows="1"
-          placeholder="Platica con Puffy..."
-          class="flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:border-violet-500 focus:bg-white focus:outline-none transition-colors max-h-28"
-          @keydown="onKeydown"
-        />
-        <button
-          type="submit"
-          :disabled="enviando || !textoNuevo.trim()"
-          class="inline-flex items-center justify-center gap-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:bg-slate-200 disabled:text-slate-400 px-4 py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer shrink-0"
-        >
-          <Loader2 v-if="enviando" :size="16" class="animate-spin" />
-          <Send v-else :size="16" />
-          <span class="hidden sm:inline">Enviar</span>
-        </button>
+      <!-- Modal inline Cambiar Contraseña -->
+      <form
+        v-if="showCambiarClave"
+        class="mx-3.5 mt-3 rounded-xl border border-violet-200 bg-violet-50/50 p-3 space-y-2 text-xs"
+        @submit.prevent="handleCambiarClave"
+      >
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-violet-900">Cambiar contraseña en Puffy</span>
+          <button type="button" class="text-slate-400 hover:text-slate-600 cursor-pointer" @click="showCambiarClave = false">
+            Cerrar
+          </button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <input
+            v-model="claveActual"
+            type="password"
+            placeholder="Contraseña actual"
+            class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+          />
+          <input
+            v-model="claveNueva"
+            type="password"
+            placeholder="Nueva contraseña"
+            class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+          />
+          <button
+            type="submit"
+            :disabled="claveLoading"
+            class="rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-semibold px-3 py-1.5 cursor-pointer"
+          >
+            {{ claveLoading ? 'Guardando...' : 'Actualizar clave' }}
+          </button>
+        </div>
+        <p v-if="claveMsg" :class="claveMsg.type === 'ok' ? 'text-emerald-700 font-semibold' : 'text-rose-700'">
+          {{ claveMsg.text }}
+        </p>
       </form>
+
+      <!-- ==================== SECCIÓN PLATICAR ==================== -->
+      <template v-if="seccionActiva === 'platicar'">
+        <div ref="chatScrollRef" class="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-3 bg-slate-50/30">
+          <div
+            v-if="!mensajes.length"
+            class="h-full flex flex-col items-center justify-center text-center px-4 text-slate-400"
+          >
+            <Sparkles :size="28" class="text-violet-300 mb-2" />
+            <p class="text-sm font-semibold text-slate-600">¡Hola, {{ nombrePerfil }}!</p>
+            <p class="text-xs text-slate-400 mt-1 max-w-sm">
+              Escríbele cualquier consulta o instrucción igual que en Puffy Web y verás su respuesta aquí.
+            </p>
+          </div>
+
+          <div
+            v-for="m in mensajes"
+            :key="m.id"
+            class="flex flex-col"
+            :class="m.rol === 'user' ? 'items-end' : 'items-start'"
+          >
+            <div
+              class="max-w-[88%] sm:max-w-[78%] rounded-2xl px-3.5 py-2.5 text-sm shadow-xs"
+              :class="
+                m.rol === 'user'
+                  ? 'bg-indigo-600 text-white rounded-br-sm'
+                  : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
+              "
+            >
+              <p class="whitespace-pre-wrap break-words leading-relaxed">{{ m.texto }}</p>
+
+              <div v-if="m.acciones && m.acciones.length" class="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
+                <button
+                  v-for="(acc, idx) in m.acciones"
+                  :key="acc.id ?? idx"
+                  type="button"
+                  :disabled="!acc.id || confirmandoAccionId !== null"
+                  class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                  @click="handleConfirmarAccion(acc)"
+                >
+                  <Loader2 v-if="confirmandoAccionId === acc.id" :size="12" class="animate-spin" />
+                  <CheckCircle2 v-else :size="12" />
+                  <span>Confirmar acción{{ acc.id ? ` #${acc.id}` : '' }}</span>
+                </button>
+              </div>
+            </div>
+            <span class="text-[10px] text-slate-400 mt-1 px-1">{{ formatHora(m.creado_en) }}</span>
+          </div>
+
+          <div v-if="enviando" class="flex items-start">
+            <div class="rounded-2xl rounded-bl-sm bg-white border border-slate-200 px-3.5 py-2.5 text-xs text-slate-500 inline-flex items-center gap-2">
+              <Loader2 :size="13" class="animate-spin text-violet-600" />
+              <span>Puffy está pensando...</span>
+            </div>
+          </div>
+        </div>
+
+        <p v-if="chatError" class="mx-3.5 mb-2 rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
+          {{ chatError }}
+        </p>
+
+        <form class="p-3 border-t border-slate-100 bg-white flex items-end gap-2" @submit.prevent="handleEnviar">
+          <textarea
+            v-model="textoNuevo"
+            rows="1"
+            placeholder="Escribe un mensaje para Puffy..."
+            class="flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:border-violet-500 focus:bg-white focus:outline-none transition-colors max-h-28"
+            @keydown="onKeydown"
+          />
+          <button
+            type="submit"
+            :disabled="enviando || !textoNuevo.trim()"
+            class="inline-flex items-center justify-center gap-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:bg-slate-200 disabled:text-slate-400 px-4 py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer shrink-0"
+          >
+            <Loader2 v-if="enviando" :size="16" class="animate-spin" />
+            <Send v-else :size="16" />
+            <span class="hidden sm:inline">Enviar</span>
+          </button>
+        </form>
+      </template>
+
+      <!-- ==================== APARTADOS EXTRAÍDOS DEL USUARIO ==================== -->
+      <div v-else class="flex-1 overflow-y-auto p-3.5 sm:p-5 bg-slate-50/30 space-y-2.5">
+        <template v-if="seccionActiva === 'acciones'">
+          <div v-if="apartados.acciones.length" class="space-y-2">
+            <div
+              v-for="(acc, idx) in apartados.acciones"
+              :key="acc.id ?? idx"
+              class="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+            >
+              <div class="min-w-0">
+                <p class="font-bold text-slate-900">{{ acc.titulo || acc.tipo || `Acción #${acc.id}` }}</p>
+                <p class="text-slate-500 mt-0.5">{{ acc.descripcion || acc.estado || JSON.stringify(acc) }}</p>
+              </div>
+              <button
+                v-if="acc.id"
+                type="button"
+                class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 font-semibold cursor-pointer"
+                @click="handleConfirmarAccion(acc); seccionActiva = 'platicar'"
+              >
+                <CheckCircle2 :size="13" />
+                <span>Confirmar</span>
+              </button>
+            </div>
+          </div>
+          <p v-else class="text-center text-xs text-slate-400 py-12">No tienes acciones pendientes en Puffy.</p>
+        </template>
+
+        <template v-else>
+          <div
+            v-if="(apartados[seccionActiva] || []).length"
+            class="space-y-2"
+          >
+            <div
+              v-for="(item, idx) in apartados[seccionActiva]"
+              :key="item.id ?? idx"
+              class="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-1"
+            >
+              <p class="font-bold text-slate-900">
+                {{ item.titulo || item.nombre || item.asunto || `Registro #${item.id ?? idx + 1}` }}
+              </p>
+              <p class="text-slate-600 whitespace-pre-wrap">
+                {{ item.contenido || item.texto || item.descripcion || item.detalle || JSON.stringify(item) }}
+              </p>
+              <p v-if="item.creado || item.fecha" class="text-[10px] text-slate-400">
+                {{ item.creado || item.fecha }}
+              </p>
+            </div>
+          </div>
+          <p v-else class="text-center text-xs text-slate-400 py-12">
+            Sin registros en {{ seccionActiva }} para {{ nombrePerfil }}.
+          </p>
+        </template>
+      </div>
     </section>
   </div>
 </template>
