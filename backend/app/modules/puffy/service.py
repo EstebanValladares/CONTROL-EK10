@@ -185,6 +185,37 @@ def _extraer_error(res: httpx.Response, default_msg: str) -> str:
     return res.text[:250] or default_msg
 
 
+async def _obtener_historial_remoto(client: httpx.AsyncClient, base: str) -> list[dict[str, Any]]:
+    """Jala los mensajes reales de la conversación del usuario desde GET /api/chat en Puffy."""
+    try:
+        r = await client.get(f"{base}/api/chat", headers=_headers(base), timeout=12.0)
+        if r.status_code != 200:
+            return []
+        data = r.json()
+        raw_msgs = data.get("mensajes") if isinstance(data, dict) else []
+        if not isinstance(raw_msgs, list):
+            return []
+        out: list[dict[str, Any]] = []
+        for idx, m in enumerate(raw_msgs, start=1):
+            if not isinstance(m, dict):
+                continue
+            de = str(m.get("de") or "").strip().lower()
+            rol = "user" if de in ("yo", "user", "usuario") else "puffy"
+            acciones = m.get("acciones") if isinstance(m.get("acciones"), list) else []
+            out.append(
+                {
+                    "id": m.get("id") or idx,
+                    "rol": rol,
+                    "texto": str(m.get("texto") or ""),
+                    "acciones": acciones,
+                    "creado_en": str(m.get("fecha") or ""),
+                }
+            )
+        return out
+    except Exception:
+        return []
+
+
 async def puffy_entrar(ek10_uid: str, usuario: str, clave: str) -> dict[str, Any]:
     u = usuario.strip()
     if not u or not clave:
@@ -209,9 +240,10 @@ async def puffy_entrar(ek10_uid: str, usuario: str, clave: str) -> dict[str, Any
                 perfil = yo_res.json()
         except Exception:
             pass
+        remotos = await _obtener_historial_remoto(client, base)
 
     await asyncio.to_thread(_guardar_sesion_sync, ek10_uid, u, cookies, perfil)
-    mensajes = await asyncio.to_thread(_listar_mensajes_sync, ek10_uid, 100)
+    mensajes = remotos if remotos else await asyncio.to_thread(_listar_mensajes_sync, ek10_uid, 100)
     return {
         "ok": True,
         "conectado": True,
@@ -236,17 +268,18 @@ async def puffy_estado(ek10_uid: str) -> dict[str, Any]:
     base = _base_url()
     headers = _headers(base)
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
+        async with httpx.AsyncClient(timeout=12.0) as client:
             client.cookies.update(sesion["cookies"])
             yo_res = await client.get(f"{base}/api/yo", headers=headers)
             if yo_res.status_code == 200:
                 perfil = yo_res.json() if isinstance(yo_res.json(), dict) else sesion.get("perfil")
+                remotos = await _obtener_historial_remoto(client, base)
                 return {
                     "ok": True,
                     "conectado": True,
                     "puffy_usuario": sesion.get("puffy_usuario", ""),
                     "perfil": perfil,
-                    "mensajes": mensajes,
+                    "mensajes": remotos if remotos else mensajes,
                 }
             if yo_res.status_code == 401:
                 await asyncio.to_thread(_borrar_sesion_sync, ek10_uid)
