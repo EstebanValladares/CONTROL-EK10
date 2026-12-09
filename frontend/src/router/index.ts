@@ -49,6 +49,12 @@ const router = createRouter({
       component: () => import('@/modules/orden_compra/views/OrdenCompraView.vue'),
     },
     {
+      path: '/puffy',
+      name: 'puffy',
+      meta: { title: 'Puffy Asistente', folder: 'puffy' },
+      component: () => import('@/modules/puffy/views/PuffyView.vue'),
+    },
+    {
       path: '/dashboard',
       name: 'dashboard',
       component: () => import('@/views/DashboardView.vue'),
