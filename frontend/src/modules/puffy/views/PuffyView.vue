@@ -364,7 +364,6 @@ onMounted(() => {
             <Bot :size="18" />
           </div>
           <div class="flex items-center gap-2">
-            <h2 class="text-sm font-bold text-slate-900">Asistente Puffy</h2>
             <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold">
               <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
               En línea
