@@ -19,7 +19,6 @@ from app.modules.orden_compra.router import router as orden_compra_router
 from app.modules.proveedores.router import router as proveedores_router
 from app.modules.puffy.router import router as puffy_router
 from app.modules.proyectos.router import router as proyectos_router
-from app.modules.proyectos_gestion.router import router as proyectos_gestion_router
 from app.modules.usuarios.router import router as usuarios_router
 
 settings = get_settings()
@@ -87,4 +86,3 @@ app.include_router(ek9_ek10_router, prefix="/api/v1")
 app.include_router(orden_compra_router, prefix="/api/v1")
 app.include_router(proveedores_router, prefix="/api/v1")
 app.include_router(puffy_router, prefix="/api/v1")
-app.include_router(proyectos_gestion_router, prefix="/api/v1")
