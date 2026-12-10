@@ -166,3 +166,49 @@ async def asignar_permiso_proyecto_aryve(
         "id_posicion": pos_id,
         "mensaje": f"Permiso guardado en EK10: {pos_clave_real} ({pos_nom_real}) → {obra_clave or proy_id}",
     }
+
+
+async def listar_permisos_proyecto_aryve(
+    aryve_user: str,
+    aryve_pass: str,
+    obra_clave: str = "",
+    id_proyecto: int | None = None,
+) -> dict[str, Any]:
+    """Consulta en vivo las posiciones asignadas a un Proyecto/Obra en Aryve."""
+    proy_id = id_proyecto
+    if not proy_id and obra_clave:
+        ccs = await buscar_centros_costo(aryve_user, aryve_pass, obra_clave)
+        obra_up = obra_clave.strip().upper()
+        match_cc = next((c for c in ccs if str(c.get("Clave") or "").strip().upper() == obra_up), None) or (ccs[0] if ccs else None)
+        if match_cc:
+            proy_id = match_cc.get("IdProyecto") or match_cc.get("ID")
+
+    if not proy_id:
+        return {"ok": False, "id_proyecto": None, "items": [], "mensaje": "Obra sin IdProyecto."}
+
+    async with AryveHttpSession(aryve_user, aryve_pass) as api:
+        raw = await api.post_json(
+            "base/soc/SOCProyectoPosicion/GetBP/GetAll/",
+            {"parametros": {"IdProyecto": int(proy_id)}},
+        )
+
+    rows = raw if isinstance(raw, list) else []
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        pos = r.get("posicion") if isinstance(r.get("posicion"), dict) else {}
+        usr = pos.get("Usuario") if isinstance(pos.get("Usuario"), dict) else {}
+        items.append(
+            {
+                "id_pp": r.get("ID"),
+                "id_posicion": int(r.get("IdPosicion") or pos.get("ID") or 0),
+                "clave_posicion": str(pos.get("Clave") or r.get("Clave") or "").strip(),
+                "nombre_posicion": str(pos.get("Nombre") or r.get("Nombre") or "").strip(),
+                "usuario_id": pos.get("IdUsuario") or usr.get("ID"),
+                "usuario_nombre": str(usr.get("NombreCompleto") or usr.get("Nombre") or "").strip(),
+                "editar": bool(r.get("editar")),
+                "vista": bool(r.get("vista")),
+            }
+        )
+
+    items.sort(key=lambda x: (x["usuario_nombre"] or x["nombre_posicion"]).upper())
+    return {"ok": True, "id_proyecto": int(proy_id), "total": len(items), "items": items}

@@ -40,9 +40,30 @@ export interface AsignarPermisoPayload {
 
 export function asignarPermisoProyecto(
   payload: AsignarPermisoPayload,
-): Promise<{ ok: boolean; mensaje: string }> {
+): Promise<{ ok: boolean; ya_existia?: boolean; mensaje: string }> {
   return requestJson('/proyectos-gestion/permisos/asignar', {
     method: 'POST',
     body: JSON.stringify(payload),
   })
+}
+
+export interface PermisoProyectoItem {
+  id_pp: number | null
+  id_posicion: number
+  clave_posicion: string
+  nombre_posicion: string
+  usuario_id: number | null
+  usuario_nombre: string
+  editar: boolean
+  vista: boolean
+}
+
+export function listarPermisosProyecto(
+  obra: string,
+  idProyecto?: number | null,
+): Promise<{ ok: boolean; id_proyecto: number | null; total?: number; items: PermisoProyectoItem[]; mensaje?: string }> {
+  const params = new URLSearchParams()
+  if (obra.trim()) params.set('obra', obra.trim())
+  if (idProyecto) params.set('id_proyecto', String(idProyecto))
+  return requestJson(`/proyectos-gestion/permisos/lista?${params.toString()}`)
 }

@@ -1,9 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { Briefcase, Building2, Loader2, ShieldCheck, UserCheck } from 'lucide-vue-next'
+import { computed, onMounted, ref, watch } from 'vue'
+import { Briefcase, Building2, Loader2, ShieldCheck, User, UserCheck } from 'lucide-vue-next'
 import { buscarCentrosCosto, type CatalogItem } from '@/modules/orden_compra/api'
 import { fetchPosiciones, fetchUsuarios, type Posicion, type Usuario } from '@/modules/usuarios/api'
-import { asignarPermisoProyecto } from '../api'
+import { asignarPermisoProyecto, type PermisoProyectoItem } from '../api'
+
+const props = defineProps<{
+  permisosObra: PermisoProyectoItem[]
+  cargandoLista: boolean
+}>()
+
+const emit = defineEmits<{
+  (e: 'obra-cambiada', payload: { obraClave: string; obraNombre: string; idProyecto: number | null }): void
+  (e: 'permiso-guardado'): void
+  (e: 'criterio-cambiado', payload: { usuarioId: string; usuarioNombre: string; posicionClave: string }): void
+}>()
 
 // Catálogos base
 const usuarios = ref<Usuario[]>([])
@@ -55,12 +66,77 @@ const posicionesFiltradas = computed(() => {
     .slice(0, 25)
 })
 
+// Verifica si el usuario o posición ya está en la lista en vivo de la obra
+const coincidenciaEnObra = computed<PermisoProyectoItem | null>(() => {
+  if (!props.permisosObra.length) return null
+  const posClave = (selectedPosicion.value?.clave || '').trim().toUpperCase()
+  const uId = (selectedUsuario.value?.id_aryve || '').trim()
+  const uNom = (
+    selectedUsuario.value
+      ? `${selectedUsuario.value.nombres} ${selectedUsuario.value.apellidos}`.trim()
+      : usuarioQuery.value.trim()
+  ).toUpperCase()
+
+  if (!posClave && !uId && !uNom) return null
+
+  return (
+    props.permisosObra.find((item) => {
+      if (posClave && item.clave_posicion.toUpperCase() === posClave) return true
+      if (uId && /^\d+$/.test(uId) && item.usuario_id === Number(uId)) return true
+      if (uNom && uNom.length >= 4 && item.usuario_nombre.toUpperCase().includes(uNom)) return true
+      return false
+    }) || null
+  )
+})
+
+// Estado visual del ícono de usuario (naranja = en proceso, verde = encontrado o agregado)
+const userStatus = computed<'idle' | 'processing' | 'found' | 'saved' | 'not_found' | 'error'>(() => {
+  if (enviando.value || props.cargandoLista) return 'processing'
+  if (feedback.value?.type === 'err') return 'error'
+  if (feedback.value?.type === 'ok') return 'saved'
+  if (coincidenciaEnObra.value) return 'found'
+  if (selectedObra.value && (selectedUsuario.value || selectedPosicion.value)) return 'not_found'
+  return 'idle'
+})
+
+const statusTexto = computed(() => {
+  switch (userStatus.value) {
+    case 'processing':
+      return enviando.value ? 'Agregando y guardando en Aryve...' : 'Consultando lista de la obra...'
+    case 'saved':
+      return feedback.value?.text || 'Agregado y guardado en EK10'
+    case 'found':
+      return `Encontrado en la obra (${coincidenciaEnObra.value?.clave_posicion || 'con acceso'})`
+    case 'not_found':
+      return 'No está en la obra — listo para agregar'
+    case 'error':
+      return feedback.value?.text || 'Error al aplicar permiso'
+    default:
+      return 'Selecciona usuario, posición y obra'
+  }
+})
+
 const canAplicar = computed(() =>
   Boolean(
     (selectedUsuario.value || usuarioQuery.value.trim()) &&
       (selectedObra.value || obraQuery.value.trim()),
   ),
 )
+
+function emitCriterio() {
+  emit('criterio-cambiado', {
+    usuarioId: selectedUsuario.value?.id_aryve || '',
+    usuarioNombre: selectedUsuario.value
+      ? `${selectedUsuario.value.nombres} ${selectedUsuario.value.apellidos}`.trim()
+      : usuarioQuery.value.trim(),
+    posicionClave: selectedPosicion.value?.clave || '',
+  })
+}
+
+watch([selectedUsuario, selectedPosicion, usuarioQuery], () => {
+  feedback.value = null
+  emitCriterio()
+})
 
 function seleccionarUsuario(u: Usuario) {
   selectedUsuario.value = u
@@ -84,6 +160,7 @@ function seleccionarPosicion(p: Posicion) {
 
 function onObraInput() {
   selectedObra.value = null
+  feedback.value = null
   if (obraTimer) clearTimeout(obraTimer)
   const q = obraQuery.value.trim()
   if (!q) {
@@ -109,6 +186,12 @@ function seleccionarObra(cc: CatalogItem) {
   selectedObra.value = cc
   obraQuery.value = `${cc.Clave || ''} · ${cc.Nombre || ''}`.replace(/^ · /, '')
   showObraDropdown.value = false
+  feedback.value = null
+  emit('obra-cambiada', {
+    obraClave: cc.Clave || '',
+    obraNombre: cc.Nombre || '',
+    idProyecto: cc.IdProyecto ?? null,
+  })
 }
 
 function delayHide(fn: () => void) {
@@ -140,6 +223,7 @@ async function handleAplicar() {
       obra_nombre: selectedObra.value?.Nombre || '',
     })
     feedback.value = { type: 'ok', text: res.mensaje }
+    emit('permiso-guardado')
   } catch (err) {
     feedback.value = {
       type: 'err',
@@ -175,7 +259,7 @@ onMounted(async () => {
         </div>
         <div>
           <h2 class="text-sm font-bold tracking-wide text-slate-900 uppercase">Permisos de Obra</h2>
-          <p class="text-xs text-slate-500">Asigna acceso por Usuario, Posición y Obra vía HTTP</p>
+          <p class="text-xs text-slate-500">Busca si existe en la obra; si no, lo agrega y guarda en Aryve</p>
         </div>
       </div>
       <Loader2 v-if="cargandoCatalogos" :size="15" class="animate-spin text-slate-400" />
@@ -290,17 +374,49 @@ onMounted(async () => {
         </ul>
       </div>
 
-      <!-- Barra inferior: botón Aplicar permiso + círculo de estado -->
+      <!-- Barra inferior: ícono de usuario (naranja/verde) + botón Dar acceso -->
       <div class="mt-auto pt-3 border-t border-slate-100 space-y-2">
         <div class="flex items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-200 px-3 py-2">
-          <div class="text-xs text-slate-600 truncate min-w-0">
-            <span class="font-semibold text-slate-800">
-              {{ selectedUsuario ? `${selectedUsuario.nombres} ${selectedUsuario.apellidos}`.trim() : (usuarioQuery || 'Sin usuario') }}
-            </span>
-            <span class="mx-1 text-slate-400">→</span>
-            <span class="font-mono font-semibold text-indigo-700">
-              {{ selectedObra?.Clave || obraQuery || 'Sin obra' }}
-            </span>
+          <div class="flex items-center gap-2.5 min-w-0">
+            <!-- Ícono de usuario con estado (naranja = en proceso, verde = encontrado o creado) -->
+            <div
+              class="h-8 w-8 rounded-full border flex items-center justify-center shrink-0 transition-all"
+              :class="
+                userStatus === 'processing'
+                  ? 'bg-amber-100 text-amber-600 border-amber-300 animate-pulse'
+                  : userStatus === 'found' || userStatus === 'saved'
+                    ? 'bg-emerald-100 text-emerald-700 border-emerald-300'
+                    : userStatus === 'error'
+                      ? 'bg-rose-100 text-rose-600 border-rose-300'
+                      : 'bg-slate-200/70 text-slate-500 border-slate-300'
+              "
+              :title="statusTexto"
+            >
+              <Loader2 v-if="userStatus === 'processing'" :size="15" class="animate-spin" />
+              <User v-else :size="15" />
+            </div>
+
+            <div class="text-xs min-w-0">
+              <div class="truncate font-semibold text-slate-800">
+                {{ selectedUsuario ? `${selectedUsuario.nombres} ${selectedUsuario.apellidos}`.trim() : (usuarioQuery || 'Sin usuario') }}
+                <span class="mx-1 text-slate-400 font-normal">→</span>
+                <span class="font-mono text-indigo-700">{{ selectedObra?.Clave || obraQuery || 'Sin obra' }}</span>
+              </div>
+              <p
+                class="text-[11px] truncate"
+                :class="
+                  userStatus === 'processing'
+                    ? 'text-amber-700 font-semibold'
+                    : userStatus === 'found' || userStatus === 'saved'
+                      ? 'text-emerald-700 font-semibold'
+                      : userStatus === 'error'
+                        ? 'text-rose-700 font-medium'
+                        : 'text-slate-500'
+                "
+              >
+                {{ statusTexto }}
+              </p>
+            </div>
           </div>
 
           <button
@@ -310,40 +426,8 @@ onMounted(async () => {
           >
             <Loader2 v-if="enviando" :size="13" class="animate-spin" />
             <ShieldCheck v-else :size="13" />
-            <span>Dar acceso</span>
+            <span>{{ coincidenciaEnObra ? 'Ya tiene acceso' : 'Dar acceso' }}</span>
           </button>
-        </div>
-
-        <div class="flex items-center gap-2 px-1 text-[11px]">
-          <span
-            class="h-2.5 w-2.5 rounded-full shrink-0 transition-colors"
-            :class="
-              enviando
-                ? 'bg-amber-400 animate-pulse'
-                : feedback?.type === 'ok'
-                  ? 'bg-emerald-500 ring-2 ring-emerald-200'
-                  : feedback?.type === 'err'
-                    ? 'bg-rose-500 ring-2 ring-rose-200'
-                    : 'bg-slate-300'
-            "
-          />
-          <span
-            :class="
-              feedback?.type === 'ok'
-                ? 'text-emerald-700 font-semibold'
-                : feedback?.type === 'err'
-                  ? 'text-rose-700 font-medium'
-                  : 'text-slate-500'
-            "
-          >
-            {{
-              enviando
-                ? 'Aplicando permiso en Aryve...'
-                : feedback
-                  ? feedback.text
-                  : 'Listo para asignar permiso'
-            }}
-          </span>
         </div>
       </div>
     </form>
