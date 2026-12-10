@@ -3,13 +3,18 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+from pathlib import Path
 import re
 import socket
+import sqlite3
 from typing import Any
 
 from app.core.sqlite_store import get_sqlite_conn
 from app.modules.orden_compra.service import buscar_centros_costo
 from app.modules.usuarios.automation.aryve_http import AryveHttpSession
+
+_BACKEND_DIR = Path(__file__).resolve().parents[3]
+_EK9_CACHE_DB = _BACKEND_DIR / "data" / "ek9_proveedores.db"
 
 _SYBASE_CONFIGS: dict[str, dict[str, Any]] = {
     "01": {
@@ -201,18 +206,185 @@ async def consultar_oc_ek10(
     }
 
 
+def _consultar_ek9_cache_sync(empresa_clave: str, query: str, limit: int) -> dict[str, Any]:
+    if not _EK9_CACHE_DB.exists():
+        return {
+            "ok": False,
+            "empresa": empresa_clave,
+            "error": "Red Sybase EK9 no accesible y no existe caché local (ek9_proveedores.db).",
+            "items": [],
+        }
+
+    q = query.strip()
+    raw_tokens = [t.upper() for t in re.split(r"[\s,.;:/\-]+", q) if t.strip()]
+    stop_words = {"SA", "CV", "S", "A", "C", "V", "DE", "Y", "RL", "SC", "AC"}
+    tokens = [t for t in raw_tokens if len(t) >= 2 and t not in stop_words]
+    if not tokens:
+        tokens = [t for t in raw_tokens if t]
+    top_n = max(1, min(int(limit), 100))
+
+    where_clauses: list[str] = ["empresa = ?"]
+    params: list[Any] = [empresa_clave]
+    for tok in tokens:
+        like_tok = f"%{tok}%"
+        where_clauses.append(
+            "(UPPER(nombre) LIKE ? OR UPPER(nomcorto) LIKE ? OR UPPER(rfc) LIKE ? OR numpro LIKE ?)"
+        )
+        params.extend([like_tok, like_tok, like_tok, like_tok])
+
+    sql = f"""
+        SELECT empresa, empresa_nombre, numpro, nombre, nomcorto, rfc, curp,
+               direccion, ciudad, cp, estatus, estatus_raw, email, telefono,
+               persona_fisica, id_ek10
+        FROM ek9_proveedores_cache
+        WHERE {' AND '.join(where_clauses)}
+        ORDER BY CASE WHEN estatus_raw = 'A' THEN 0 ELSE 1 END, CAST(numpro AS INTEGER) ASC
+        LIMIT ?
+    """
+    params.append(top_n)
+
+    conn = sqlite3.connect(str(_EK9_CACHE_DB), timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(sql, tuple(params)).fetchall()
+        items = [
+            {
+                "empresa": r["empresa"],
+                "empresa_nombre": r["empresa_nombre"],
+                "numpro": r["numpro"],
+                "nombre": r["nombre"],
+                "nomcorto": r["nomcorto"],
+                "rfc": r["rfc"],
+                "curp": r["curp"],
+                "direccion": r["direccion"],
+                "ciudad": r["ciudad"],
+                "cp": r["cp"],
+                "estatus": r["estatus"],
+                "estatus_raw": r["estatus_raw"],
+                "email": r["email"],
+                "telefono": r["telefono"],
+                "persona_fisica": bool(r["persona_fisica"]),
+                "id_ek10": r["id_ek10"],
+                "fuente": "cache",
+            }
+            for r in rows
+        ]
+        return {"ok": True, "empresa": empresa_clave, "error": "", "items": items}
+    finally:
+        conn.close()
+
+
+def sincronizar_proveedores_ek9_cache() -> dict[str, Any]:
+    """Sincroniza DBA.sp_proveedores de Sybase (01 y 14) a SQLite ek9_proveedores.db."""
+    import pyodbc
+
+    _EK9_CACHE_DB.parent.mkdir(parents=True, exist_ok=True)
+    conn_sql = sqlite3.connect(str(_EK9_CACHE_DB), timeout=20.0)
+    try:
+        conn_sql.execute("PRAGMA journal_mode=WAL")
+        conn_sql.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ek9_proveedores_cache (
+                empresa TEXT NOT NULL,
+                empresa_nombre TEXT NOT NULL DEFAULT '',
+                numpro TEXT NOT NULL,
+                nombre TEXT NOT NULL DEFAULT '',
+                nomcorto TEXT NOT NULL DEFAULT '',
+                rfc TEXT NOT NULL DEFAULT '',
+                curp TEXT NOT NULL DEFAULT '',
+                direccion TEXT NOT NULL DEFAULT '',
+                ciudad TEXT NOT NULL DEFAULT '',
+                cp TEXT NOT NULL DEFAULT '',
+                estatus TEXT NOT NULL DEFAULT '',
+                estatus_raw TEXT NOT NULL DEFAULT '',
+                email TEXT NOT NULL DEFAULT '',
+                telefono TEXT NOT NULL DEFAULT '',
+                persona_fisica INTEGER NOT NULL DEFAULT 0,
+                id_ek10 TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (empresa, numpro)
+            )
+            """
+        )
+        conn_sql.execute("CREATE INDEX IF NOT EXISTS idx_ek9_prov_nombre ON ek9_proveedores_cache(empresa, nombre)")
+        conn_sql.execute("CREATE INDEX IF NOT EXISTS idx_ek9_prov_rfc ON ek9_proveedores_cache(empresa, rfc)")
+
+        totales: dict[str, int] = {}
+        for emp_clave, cfg in _SYBASE_CONFIGS.items():
+            if not _sybase_alcanzable(cfg["host"], cfg["port"]):
+                continue
+            conn_ek = pyodbc.connect(cfg["conn_str"], timeout=15, readonly=True)
+            try:
+                rows = conn_ek.cursor().execute(
+                    """
+                    SELECT
+                        CAST(numpro AS VARCHAR(30)) AS numpro,
+                        COALESCE(nombre, '') AS nombre,
+                        COALESCE(nomcorto, '') AS nomcorto,
+                        COALESCE(rfc, '') AS rfc,
+                        COALESCE(curp, '') AS curp,
+                        COALESCE(direccion, '') AS direccion,
+                        COALESCE(ciudad, '') AS ciudad,
+                        COALESCE(cp, '') AS cp,
+                        COALESCE(cancelado, '') AS cancelado,
+                        COALESCE(email, '') AS email,
+                        COALESCE(telefono1, '') AS telefono,
+                        COALESCE(persona_fisica, '') AS persona_fisica,
+                        COALESCE(CAST(Id_ek10 AS VARCHAR(30)), '') AS id_ek10
+                    FROM DBA.sp_proveedores
+                    """
+                ).fetchall()
+            finally:
+                conn_ek.close()
+
+            conn_sql.execute("DELETE FROM ek9_proveedores_cache WHERE empresa = ?", (emp_clave,))
+            batch = []
+            for r in rows:
+                est_raw = _limpiar_texto(r[8]).upper()
+                est_lbl = "Vigente" if est_raw == "A" else ("Cancelado" if est_raw == "C" else est_raw or "N/D")
+                batch.append(
+                    (
+                        emp_clave,
+                        cfg["nombre"],
+                        _limpiar_texto(r[0]),
+                        _limpiar_texto(r[1]),
+                        _limpiar_texto(r[2]),
+                        _limpiar_texto(r[3]),
+                        _limpiar_texto(r[4]),
+                        _limpiar_texto(r[5]),
+                        _limpiar_texto(r[6]),
+                        _limpiar_texto(r[7]),
+                        est_lbl,
+                        est_raw,
+                        _limpiar_texto(r[9]),
+                        _limpiar_texto(r[10]),
+                        1 if _limpiar_texto(r[11]).upper() == "S" else 0,
+                        _limpiar_texto(r[12]),
+                    )
+                )
+            conn_sql.executemany(
+                """
+                INSERT OR REPLACE INTO ek9_proveedores_cache (
+                    empresa, empresa_nombre, numpro, nombre, nomcorto, rfc, curp,
+                    direccion, ciudad, cp, estatus, estatus_raw, email, telefono,
+                    persona_fisica, id_ek10
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                batch,
+            )
+            totales[emp_clave] = len(batch)
+        conn_sql.commit()
+        return {"ok": True, "totales": totales}
+    finally:
+        conn_sql.close()
+
+
 def _consultar_ek9_sybase_sync(empresa_clave: str, query: str, limit: int) -> dict[str, Any]:
     cfg = _SYBASE_CONFIGS.get(empresa_clave)
     if not cfg:
         return {"ok": False, "empresa": empresa_clave, "error": f"Empresa EK9 '{empresa_clave}' no soportada.", "items": []}
 
     if not _sybase_alcanzable(cfg["host"], cfg["port"]):
-        return {
-            "ok": False,
-            "empresa": empresa_clave,
-            "error": f"Red Sybase EK9 ({cfg['host']}:{cfg['port']}) no accesible desde este entorno.",
-            "items": [],
-        }
+        return _consultar_ek9_cache_sync(empresa_clave, query, limit)
 
     import pyodbc
 
