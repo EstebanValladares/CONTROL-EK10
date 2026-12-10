@@ -135,6 +135,7 @@ async function handleAplicar() {
       posicion_clave: selectedPosicion.value?.clave || '',
       posicion_nombre: selectedPosicion.value?.nombre || posicionQuery.value.trim(),
       obra_id: selectedObra.value?.ID ?? null,
+      id_proyecto: selectedObra.value?.IdProyecto ?? null,
       obra_clave: oClave,
       obra_nombre: selectedObra.value?.Nombre || '',
     })

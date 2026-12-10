@@ -33,6 +33,7 @@ export interface AsignarPermisoPayload {
   posicion_clave: string
   posicion_nombre: string
   obra_id: number | null
+  id_proyecto: number | null
   obra_clave: string
   obra_nombre: string
 }

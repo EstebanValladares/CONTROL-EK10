@@ -9,6 +9,7 @@ from app.modules.login.service import (
     extract_uid_from_request,
     get_user_aryve_credentials,
 )
+from app.modules.proyectos_gestion.service import asignar_permiso_proyecto_aryve
 
 router = APIRouter(prefix="/proyectos-gestion", tags=["proyectos-gestion"])
 
@@ -19,6 +20,7 @@ class AsignarPermisoPayload(BaseModel):
     posicion_clave: str = ""
     posicion_nombre: str = ""
     obra_id: int | None = None
+    id_proyecto: int | None = None
     obra_clave: str = Field(..., min_length=1)
     obra_nombre: str = ""
 
@@ -30,12 +32,18 @@ async def post_asignar_permiso(
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ):
     uid = extract_uid_from_request(authorization, session_cookie)
-    await get_user_aryve_credentials(uid)
-    raise HTTPException(
-        status_code=501,
-        detail=(
-            f"Listo para conectar HTTP de Aryve ({payload.usuario_nombre or payload.usuario_id} · "
-            f"{payload.posicion_nombre or payload.posicion_clave} → {payload.obra_clave}). "
-            "Falta capturar el cURL de guardado de permisos en Aryve."
-        ),
-    )
+    aryve_user, aryve_pass = await get_user_aryve_credentials(uid)
+    try:
+        return await asignar_permiso_proyecto_aryve(
+            aryve_user=aryve_user,
+            aryve_pass=aryve_pass,
+            usuario_id=payload.usuario_id,
+            usuario_nombre=payload.usuario_nombre,
+            posicion_clave=payload.posicion_clave,
+            posicion_nombre=payload.posicion_nombre,
+            obra_id=payload.obra_id,
+            id_proyecto=payload.id_proyecto,
+            obra_clave=payload.obra_clave,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
