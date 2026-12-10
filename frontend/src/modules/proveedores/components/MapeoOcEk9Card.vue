@@ -178,6 +178,7 @@ async function handleMapear() {
       folio_oc: ocActual.value.folio,
       compania_clave: ocActual.value.compania.clave,
       compania_nombre: ocActual.value.compania.nombre,
+      ek10_prov_id: ocActual.value.proveedor.id,
       ek10_prov_clave: ocActual.value.proveedor.clave,
       ek10_prov_nombre: ocActual.value.proveedor.nombre_completo || ocActual.value.proveedor.nombre,
       ek10_prov_rfc: ocActual.value.proveedor.rfc,

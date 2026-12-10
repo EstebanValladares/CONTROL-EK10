@@ -119,6 +119,7 @@ export interface GuardarMapeoPayload {
   folio_oc: string
   compania_clave: string
   compania_nombre: string
+  ek10_prov_id: number | null
   ek10_prov_clave: string
   ek10_prov_nombre: string
   ek10_prov_rfc: string

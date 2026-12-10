@@ -14,6 +14,7 @@ from app.modules.proveedores.service import (
     consultar_oc_ek10,
     guardar_mapeo_oc_ek9,
     listar_mapeos_oc_ek9,
+    mapear_en_aryve,
 )
 
 router = APIRouter(prefix="/proveedores", tags=["proveedores"])
@@ -24,6 +25,7 @@ class MapeoOcEk9Payload(BaseModel):
     folio_oc: str
     compania_clave: str = ""
     compania_nombre: str = ""
+    ek10_prov_id: int | None = None
     ek10_prov_clave: str = ""
     ek10_prov_nombre: str = ""
     ek10_prov_rfc: str = ""
@@ -84,8 +86,23 @@ async def post_mapear_oc_ek9(
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ):
     uid = extract_uid_from_request(authorization, session_cookie)
+    aryve_user, aryve_pass = await _creds_for_request(authorization, session_cookie)
     try:
-        return await guardar_mapeo_oc_ek9(payload.model_dump(), uid)
+        aryve_res = await mapear_en_aryve(
+            aryve_user=aryve_user,
+            aryve_pass=aryve_pass,
+            prov_clave=payload.ek10_prov_clave,
+            ek9_numpro=payload.ek9_numpro,
+            ek9_nombre=payload.ek9_nombre,
+            prov_id=payload.ek10_prov_id,
+        )
+        local_res = await guardar_mapeo_oc_ek9(payload.model_dump(), uid)
+        return {
+            **local_res,
+            "id_enk": aryve_res["id_enk"],
+            "clave_ek10": aryve_res["clave_ek10"],
+            "mensaje": f"Guardado en EK10: {aryve_res['clave_ek10']} → ID ENK {aryve_res['id_enk']}",
+        }
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

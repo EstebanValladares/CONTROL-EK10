@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 import re
 import socket
@@ -11,7 +12,7 @@ from typing import Any
 
 from app.core.sqlite_store import get_sqlite_conn
 from app.modules.orden_compra.service import buscar_centros_costo
-from app.modules.usuarios.automation.aryve_http import AryveHttpSession
+from app.modules.usuarios.automation.aryve_http import AryveHttpSession, _BASE_URL
 
 _BACKEND_DIR = Path(__file__).resolve().parents[3]
 _EK9_CACHE_DB = _BACKEND_DIR / "data" / "ek9_proveedores.db"
@@ -564,6 +565,100 @@ def _guardar_mapeo_sync(payload: dict[str, Any], uid: str) -> dict[str, Any]:
         "ok": True,
         "mensaje": f"Mapeado {payload.get('ek10_prov_clave') or payload.get('folio_oc')} → EK9 #{payload.get('ek9_numpro')}",
         "actualizado_en": ahora,
+    }
+
+
+async def mapear_en_aryve(
+    aryve_user: str,
+    aryve_pass: str,
+    prov_clave: str,
+    ek9_numpro: str,
+    ek9_nombre: str = "",
+    prov_id: int | None = None,
+) -> dict[str, Any]:
+    """Busca el proveedor en InterfaceConversionCatalogos (IdEntidad=21) y guarda idENK en Aryve."""
+    clave_q = _limpiar_texto(prov_clave).upper()
+    numpro_clean = _limpiar_texto(ek9_numpro)
+    if not numpro_clean:
+        raise ValueError("Falta el número de proveedor EK9 (numpro).")
+    if not clave_q and not prov_id:
+        raise ValueError("Falta la clave o ID del proveedor EK10.")
+
+    async with AryveHttpSession(aryve_user, aryve_pass) as api:
+        assert api.client is not None
+        headers = {
+            **api._headers,
+            "x-ek-page-id": "InterfaceConversionCatalogos",
+            "content-type": "text/plain;charset=UTF-8",
+        }
+        url_get = f"{_BASE_URL}/base/Kontrol/InterfaceConversionCatalogos/GetBP/GetConversionCatalogos"
+        res_get = await api.client.put(
+            url_get,
+            content=json.dumps({"parametros": {"IdEntidad": 21}}),
+            headers=headers,
+        )
+        if api._requiere_relogin(res_get):
+            await api._login_fresco()
+            headers = {
+                **api._headers,
+                "x-ek-page-id": "InterfaceConversionCatalogos",
+                "content-type": "text/plain;charset=UTF-8",
+            }
+            res_get = await api.client.put(
+                url_get,
+                content=json.dumps({"parametros": {"IdEntidad": 21}}),
+                headers=headers,
+            )
+        res_get.raise_for_status()
+        rows = res_get.json()
+        if not isinstance(rows, list):
+            raise RuntimeError("Respuesta inesperada al consultar InterfaceConversionCatalogos.")
+
+        target = None
+        if prov_id:
+            target = next((r for r in rows if r.get("IdEK10") == prov_id), None)
+        if target is None and clave_q:
+            target = next(
+                (r for r in rows if _limpiar_texto(r.get("ClaveEK10")).upper() == clave_q),
+                None,
+            )
+        if target is None:
+            raise LookupError(
+                f"No se encontró el proveedor '{prov_clave or prov_id}' en Mapeo Catálogos de EK10."
+            )
+
+        target["idENK"] = numpro_clean
+        if ek9_nombre and not _limpiar_texto(target.get("NombreENK")):
+            target["NombreENK"] = ek9_nombre.strip()
+        target["Estado"] = 3
+
+        url_save = f"{_BASE_URL}/base/kontrol/InterfaceConversionCatalogos/GetBP/SaveCatalogos/"
+        res_save = await api.client.post(
+            url_save,
+            content=json.dumps({"items": [target]}, ensure_ascii=False),
+            headers=headers,
+        )
+        if api._requiere_relogin(res_save):
+            await api._login_fresco()
+            headers = {
+                **api._headers,
+                "x-ek-page-id": "InterfaceConversionCatalogos",
+                "content-type": "text/plain;charset=UTF-8",
+            }
+            res_save = await api.client.post(
+                url_save,
+                content=json.dumps({"items": [target]}, ensure_ascii=False),
+                headers=headers,
+            )
+        res_save.raise_for_status()
+        saved = res_save.json()
+        saved_item = saved[0] if isinstance(saved, list) and saved else target
+
+    return {
+        "ok": True,
+        "id_enk": _limpiar_texto(saved_item.get("idENK")) or numpro_clean,
+        "clave_ek10": _limpiar_texto(saved_item.get("ClaveEK10")) or prov_clave,
+        "id_mapeo": saved_item.get("ID"),
     }
 
 
