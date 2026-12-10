@@ -1,0 +1,47 @@
+import { useAuthStore } from '../login/store'
+
+const API_BASE = import.meta.env.VITE_API_URL ?? '/api/v1'
+
+function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const auth = useAuthStore()
+  const headers: Record<string, string> = { ...extra }
+  if (auth.token) {
+    headers.Authorization = `Bearer ${auth.token}`
+  }
+  return headers
+}
+
+async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    credentials: 'include',
+    ...init,
+    headers: authHeaders({
+      'Content-Type': 'application/json',
+      ...(init.headers as Record<string, string> | undefined),
+    }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data.detail || `Error HTTP ${res.status}`)
+  }
+  return data as T
+}
+
+export interface AsignarPermisoPayload {
+  usuario_id: string
+  usuario_nombre: string
+  posicion_clave: string
+  posicion_nombre: string
+  obra_id: number | null
+  obra_clave: string
+  obra_nombre: string
+}
+
+export function asignarPermisoProyecto(
+  payload: AsignarPermisoPayload,
+): Promise<{ ok: boolean; mensaje: string }> {
+  return requestJson('/proyectos-gestion/permisos/asignar', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
