@@ -895,6 +895,7 @@ async def ejecutar_asignacion_clasificadores_http(
             if isinstance(c, dict)
         }
         combinados = list(actuales_list)
+        nuevos_items: list[dict[str, Any]] = []
         agregados = 0
         for item in cls_nuevos:
             clave_par = (int(item["IdTipoClasificador"]), int(item["IdClasificador"]))
@@ -902,6 +903,7 @@ async def ejecutar_asignacion_clasificadores_http(
                 existentes.add(clave_par)
                 item["IdEntidad"] = uid_int
                 combinados.append(item)
+                nuevos_items.append(item)
                 agregados += 1
 
         if agregados == 0 and len(actuales_list) > 0:
@@ -916,17 +918,99 @@ async def ejecutar_asignacion_clasificadores_http(
                 f"Ninguno de los clasificadores del puesto existe disponible en Aryve para #{uid_clean}."
             )
 
-        usuario_slim = {k: v for k, v in usuario.items() if v is not None}
-        usuario_slim["Posicion"] = _slim(usuario.get("Posicion"))
-        usuario_slim["AreaOrganizacion"] = _slim(usuario.get("AreaOrganizacion"))
-        usuario_slim["TimeZone"] = _slim(usuario.get("TimeZone"))
-        usuario_slim["Idioma"] = _slim(usuario.get("Idioma"))
-        usuario_slim["Niveles"] = [_slim_nivel_item(n) for n in (niveles if isinstance(niveles, list) else []) if isinstance(n, dict)]
-        usuario_slim["Grupos"] = [_slim_grupo_item(g) for g in (grupos if isinstance(grupos, list) else []) if isinstance(g, dict)]
-        usuario_slim["Clasificadores"] = [_slim_clasificador_item(c) for c in combinados if isinstance(c, dict)]
+        # Allow-list mínima para no exceder el límite de tamaño del cuerpo HTTP en ASP.NET
+        _FIELDS_KEEP = (
+            "ID",
+            "Bloqueado",
+            "Clave",
+            "Nombre",
+            "Apellidos",
+            "Email",
+            "VigenciaInicio",
+            "FechaInactivo",
+            "VigenciaFin",
+            "InicioOperaciones",
+            "IdPosicion",
+            "IdAreaOrganizacion",
+            "IdTimeZone",
+            "IdIdioma",
+            "PaisTelefono",
+            "IdPaisTelefono",
+            "Telefono",
+            "Estatus",
+            "IdEstatus",
+            "UsuarioGestor",
+            "Version",
+            "DashBoard",
+        )
+        usuario_base: dict[str, Any] = {
+            k: usuario[k] for k in _FIELDS_KEEP if k in usuario and usuario[k] is not None
+        }
+        if isinstance(usuario.get("Estatus"), dict):
+            usuario_base["Estatus"] = _slim(usuario.get("Estatus"))
+        if isinstance(usuario.get("PaisTelefono"), dict):
+            usuario_base["PaisTelefono"] = _slim(usuario.get("PaisTelefono"))
+        usuario_base["Posicion"] = _slim(usuario.get("Posicion"))
+        usuario_base["AreaOrganizacion"] = _slim(usuario.get("AreaOrganizacion"))
+        usuario_base["TimeZone"] = _slim(usuario.get("TimeZone"))
+        usuario_base["Idioma"] = _slim(usuario.get("Idioma"))
+        usuario_base["Niveles"] = [
+            _slim_nivel_item(n) for n in (niveles if isinstance(niveles, list) else []) if isinstance(n, dict)
+        ]
+        usuario_base["Delegados"] = []
+        usuario_base["Grupos"] = [
+            _slim_grupo_item(g) for g in (grupos if isinstance(grupos, list) else []) if isinstance(g, dict)
+        ]
 
-        await on_progress(85, f"Guardando {len(combinados)} clasificadores en Aryve (HTTP)...")
-        await api.put_json("base/kontrol/usuarios/save", usuario_slim)
+        # Primero intentar enviar la lista combinada slim si no supera un umbral seguro;
+        # si Aryve rechaza por tamaño de cuerpo HTTP (400), guardar únicamente los nuevos en lotes.
+        def _is_size_error(err: Exception) -> bool:
+            msg = str(err).lower()
+            return "tamaño permitido" in msg or "tamano permitido" in msg or "maxjsonlength" in msg
+
+        enviado = False
+        if len(combinados) <= 950:
+            payload_full = {
+                **usuario_base,
+                "Clasificadores": [_slim_clasificador_item(c) for c in combinados if isinstance(c, dict)],
+            }
+            await on_progress(85, f"Guardando {len(combinados)} clasificadores en Aryve (HTTP)...")
+            try:
+                await api.put_json("base/kontrol/usuarios/save", payload_full)
+                enviado = True
+            except Exception as exc:
+                if not _is_size_error(exc) or not nuevos_items:
+                    raise
+                print(
+                    f"[AsignarClasificadores] Payload completo excedió tamaño ({len(combinados)} items); "
+                    f"reintentando con {len(nuevos_items)} nuevos en lotes."
+                )
+
+        if not enviado:
+            # Enviar únicamente los clasificadores nuevos (Estado: 1, ID: -1) en lotes pequeños
+            # manteniendo Niveles/Grupos actuales para evitar sobrescribirlos.
+            batch_size = 200
+            total_lotes = (len(nuevos_items) + batch_size - 1) // batch_size
+            version_actual = usuario_base.get("Version")
+            for idx in range(total_lotes):
+                lote = nuevos_items[idx * batch_size : (idx + 1) * batch_size]
+                pct = 60 + int(((idx + 1) / max(1, total_lotes)) * 35)
+                await on_progress(
+                    pct,
+                    f"Guardando lote {idx + 1}/{total_lotes} ({len(lote)} nuevos) en Aryve...",
+                )
+                payload_lote = {
+                    **usuario_base,
+                    "Clasificadores": [_slim_clasificador_item(c) for c in lote],
+                }
+                if version_actual is not None:
+                    payload_lote["Version"] = version_actual
+                resp = await api.put_json("base/kontrol/usuarios/save", payload_lote)
+                if isinstance(resp, dict) and resp.get("Version") is not None:
+                    version_actual = resp.get("Version")
+                else:
+                    # EnKontrol puede no devolver Version en el PUT; evitar conflicto optimista en siguiente lote
+                    version_actual = None
 
         return {
             "id_aryve": uid_clean,

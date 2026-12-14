@@ -323,7 +323,7 @@ async function iniciarAsignacion() {
 
           <span v-if="status === 'running'" class="truncate">Asignando en Aryve...</span>
           <span v-else-if="status === 'done'" class="truncate">Listo en #{{ idAryveActual }}</span>
-          <span v-else-if="status === 'error'" class="truncate max-w-[200px]">{{ errorText }}</span>
+          <span v-else-if="status === 'error'" class="break-words text-[11px] leading-snug max-w-[360px]">{{ errorText }}</span>
           <span v-else class="truncate text-[11px]">
             {{ idAryveActual ? `Usuario #${idAryveActual}` : 'Sin ID Aryve' }}
           </span>
