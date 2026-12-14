@@ -969,7 +969,10 @@ async def ejecutar_asignacion_clasificadores_http(
             return "tamaño permitido" in msg or "tamano permitido" in msg or "maxjsonlength" in msg
 
         enviado = False
-        if len(combinados) <= 950:
+        # ASP.NET limita MaxJsonDeserializerMembers (1000). Cada clasificador slim tiene ~7 campos,
+        # por lo que lotes de 80 items (~560 miembros + cabecera usuario) quedan holgados bajo el límite.
+        batch_size = 80
+        if len(combinados) <= batch_size:
             payload_full = {
                 **usuario_base,
                 "Clasificadores": [_slim_clasificador_item(c) for c in combinados if isinstance(c, dict)],
@@ -983,13 +986,12 @@ async def ejecutar_asignacion_clasificadores_http(
                     raise
                 print(
                     f"[AsignarClasificadores] Payload completo excedió tamaño ({len(combinados)} items); "
-                    f"reintentando con {len(nuevos_items)} nuevos en lotes."
+                    f"reintentando con {len(nuevos_items)} nuevos en lotes de {batch_size}."
                 )
 
         if not enviado:
             # Enviar únicamente los clasificadores nuevos (Estado: 1, ID: -1) en lotes pequeños
             # manteniendo Niveles/Grupos actuales para evitar sobrescribirlos.
-            batch_size = 200
             total_lotes = (len(nuevos_items) + batch_size - 1) // batch_size
             version_actual = usuario_base.get("Version")
             for idx in range(total_lotes):
