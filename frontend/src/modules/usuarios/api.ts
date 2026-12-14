@@ -237,13 +237,29 @@ export interface ClasificadoresPlantilla {
   resumen: Record<string, number>
 }
 
-export async function fetchClasificadoresPuesto(puesto: string, forzar = false): Promise<ClasificadoresPlantilla> {
+export async function fetchClasificadoresPuesto(
+  puesto: string,
+  forzar = false,
+  timeoutMs = 12000,
+): Promise<ClasificadoresPlantilla> {
   const qs = new URLSearchParams({ puesto, forzar: String(forzar) })
-  const res = await fetch(`${API_BASE}/usuarios/posiciones/clasificadores?${qs.toString()}`, {
-    credentials: 'include',
-  })
-  if (!res.ok) throw new Error(`Error consultando clasificadores (${res.status})`)
-  return (await res.json()) as ClasificadoresPlantilla
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(`${API_BASE}/usuarios/posiciones/clasificadores?${qs.toString()}`, {
+      credentials: 'include',
+      signal: controller.signal,
+    })
+    if (!res.ok) throw new Error(`Error consultando clasificadores (${res.status})`)
+    return (await res.json()) as ClasificadoresPlantilla
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Tiempo de espera agotado al consultar clasificadores.')
+    }
+    throw err
+  } finally {
+    window.clearTimeout(timer)
+  }
 }
 
 export async function asignarClasificadoresAryve(

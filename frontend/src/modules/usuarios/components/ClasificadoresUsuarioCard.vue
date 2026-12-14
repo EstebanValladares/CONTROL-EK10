@@ -12,26 +12,38 @@ import { useUsuariosStore } from '../store'
 const store = useUsuariosStore()
 
 const loadingPlantilla = ref(false)
+const loadError = ref('')
 const plantilla = ref<ClasificadoresPlantilla | null>(null)
 const status = ref<'idle' | 'running' | 'done' | 'error'>('idle')
 const errorText = ref('')
+let loadSeq = 0
 
 const user = computed(() => store.selectedUsuario)
 const puestoActual = computed(() => (user.value?.posicion || '').trim().toUpperCase())
 const idAryveActual = computed(() => (user.value?.id_aryve || '').trim())
 
 async function cargarPlantilla(forzar = false) {
+  const seq = ++loadSeq
   if (!puestoActual.value) {
     plantilla.value = null
+    loadError.value = ''
+    loadingPlantilla.value = false
     return
   }
   loadingPlantilla.value = true
+  loadError.value = ''
   try {
-    plantilla.value = await fetchClasificadoresPuesto(puestoActual.value, forzar)
-  } catch {
+    const data = await fetchClasificadoresPuesto(puestoActual.value, forzar, 12000)
+    if (seq !== loadSeq) return
+    plantilla.value = data
+  } catch (err) {
+    if (seq !== loadSeq) return
     plantilla.value = null
+    loadError.value = err instanceof Error ? err.message : 'No se pudieron cargar los clasificadores.'
   } finally {
-    loadingPlantilla.value = false
+    if (seq === loadSeq) {
+      loadingPlantilla.value = false
+    }
   }
 }
 
@@ -121,6 +133,17 @@ async function iniciarAsignacion() {
       <div v-if="loadingPlantilla" class="text-[11px] text-slate-400 flex items-center gap-1.5">
         <Loader2 :size="12" class="animate-spin" />
         Cargando clasificadores...
+      </div>
+
+      <div v-else-if="loadError" class="flex items-center justify-between gap-2 text-[11px] text-rose-600">
+        <span class="truncate" :title="loadError">{{ loadError }}</span>
+        <button
+          type="button"
+          class="shrink-0 font-bold underline hover:text-rose-700 cursor-pointer"
+          @click="cargarPlantilla(false)"
+        >
+          Reintentar
+        </button>
       </div>
 
       <p v-else-if="plantilla && plantilla.total > 0" class="text-[11px] font-medium text-slate-500">
