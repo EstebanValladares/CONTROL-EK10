@@ -71,6 +71,17 @@ const respondiendoA = ref<ChatMensaje | null>(null)
 const mensajeResaltadoId = ref<number | null>(null)
 const copiadoMsgId = ref<number | null>(null)
 const selectorTemaAbierto = ref(false)
+const menuContextual = ref<{
+  abierto: boolean
+  x: number
+  y: number
+  msg: ChatMensaje | null
+}>({
+  abierto: false,
+  x: 0,
+  y: 0,
+  msg: null,
+})
 
 interface ChatTheme {
   id: string
@@ -559,6 +570,48 @@ async function copiarTextoMensaje(msg: ChatMensaje) {
   }
 }
 
+function abrirMenuContextual(ev: MouseEvent, msg: ChatMensaje) {
+  selectorTemaAbierto.value = false
+  const menuW = 188
+  const menuH = puedeEliminarMensaje(msg) ? 136 : 92
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const x = Math.max(8, Math.min(ev.clientX, vw - menuW - 8))
+  const y = Math.max(8, Math.min(ev.clientY, vh - menuH - 8))
+  menuContextual.value = { abierto: true, x, y, msg }
+}
+
+function cerrarMenuContextual() {
+  if (menuContextual.value.abierto) {
+    menuContextual.value = { abierto: false, x: 0, y: 0, msg: null }
+  }
+}
+
+function accionMenuResponder() {
+  const m = menuContextual.value.msg
+  cerrarMenuContextual()
+  if (m) iniciarRespuesta(m)
+}
+
+function accionMenuCopiar() {
+  const m = menuContextual.value.msg
+  cerrarMenuContextual()
+  if (m) void copiarTextoMensaje(m)
+}
+
+function accionMenuEliminar() {
+  const m = menuContextual.value.msg
+  cerrarMenuContextual()
+  if (m) void borrarMensaje(m)
+}
+
+function alTeclaGlobal(ev: KeyboardEvent) {
+  if (ev.key === 'Escape') {
+    cerrarMenuContextual()
+    selectorTemaAbierto.value = false
+  }
+}
+
 function irAMensajeOriginal(msgId: number) {
   const container = mensajesContainerRef.value
   if (!container) return
@@ -615,6 +668,7 @@ watch(currentUid, () => {
 }, { immediate: true })
 
 onMounted(async () => {
+  window.addEventListener('keydown', alTeclaGlobal)
   try {
     await postChatPresencia().catch(() => {})
     await Promise.all([cargarDirectorio(false), cargarMensajes(true, false)])
@@ -635,6 +689,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', alTeclaGlobal)
   detenerEstadoEscribiendo()
   if (pollTimer !== null) {
     window.clearInterval(pollTimer)
@@ -832,7 +887,7 @@ onBeforeUnmount(() => {
         :class="vistaMovil === 'chat' ? 'flex' : 'hidden sm:flex'"
       >
         <!-- Header conversación -->
-        <div class="relative px-3 sm:px-4 py-2.5 bg-white/95 backdrop-blur-xs border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+        <div class="relative z-30 px-3 sm:px-4 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
           <div class="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -924,10 +979,17 @@ onBeforeUnmount(() => {
                 <span class="hidden md:inline">Tema</span>
               </button>
 
+              <!-- Backdrop invisible para cerrar popover al hacer clic fuera -->
+              <div
+                v-if="selectorTemaAbierto"
+                class="fixed inset-0 z-40"
+                @click="selectorTemaAbierto = false"
+              />
+
               <!-- Popover de temas pastel y clásicos -->
               <div
                 v-if="selectorTemaAbierto"
-                class="absolute right-0 top-full mt-2 z-40 w-64 rounded-2xl bg-white border border-slate-200 shadow-xl p-3 space-y-2.5"
+                class="absolute right-0 top-full mt-2 z-50 w-72 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3.5 space-y-3"
               >
                 <div class="flex items-center justify-between">
                   <div>
@@ -945,13 +1007,13 @@ onBeforeUnmount(() => {
 
                 <div class="space-y-1.5">
                   <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Tonos pastel</p>
-                  <div class="grid grid-cols-5 gap-1.5">
+                  <div class="grid grid-cols-5 gap-1">
                     <button
                       v-for="t in CHAT_THEMES.filter((x) => x.grupo === 'pastel')"
                       :key="t.id"
                       type="button"
                       @click="elegirTema(t.id)"
-                      class="flex flex-col items-center gap-1 p-1.5 rounded-xl border transition-all cursor-pointer"
+                      class="flex flex-col items-center gap-1 py-1.5 px-1 rounded-xl border transition-all cursor-pointer"
                       :class="
                         temaId === t.id
                           ? 'border-slate-800 bg-slate-50 shadow-xs'
@@ -965,12 +1027,12 @@ onBeforeUnmount(() => {
                       >
                         <Check v-if="temaId === t.id" class="w-3.5 h-3.5 text-slate-900" :stroke-width="3" />
                       </span>
-                      <span class="text-[9px] font-medium text-slate-600 truncate max-w-full">{{ t.nombre }}</span>
+                      <span class="text-[10px] font-medium text-slate-600 leading-tight">{{ t.nombre }}</span>
                     </button>
                   </div>
                 </div>
 
-                <div class="space-y-1.5 pt-1 border-t border-slate-100">
+                <div class="space-y-1.5 pt-2 border-t border-slate-100">
                   <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Clásicos</p>
                   <div class="grid grid-cols-3 gap-1.5">
                     <button
@@ -978,7 +1040,7 @@ onBeforeUnmount(() => {
                       :key="t.id"
                       type="button"
                       @click="elegirTema(t.id)"
-                      class="flex items-center gap-1.5 px-2 py-1.5 rounded-xl border transition-all cursor-pointer"
+                      class="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-xl border transition-all cursor-pointer"
                       :class="
                         temaId === t.id
                           ? 'border-slate-800 bg-slate-50 shadow-xs'
@@ -986,12 +1048,12 @@ onBeforeUnmount(() => {
                       "
                     >
                       <span
-                        class="w-4 h-4 rounded-full flex items-center justify-center shrink-0"
+                        class="w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0"
                         :style="{ background: t.bubbleBg }"
                       >
                         <Check v-if="temaId === t.id" class="w-2.5 h-2.5 text-white" :stroke-width="3" />
                       </span>
-                      <span class="text-[10px] font-medium text-slate-700 truncate">{{ t.nombre }}</span>
+                      <span class="text-[10px] font-medium text-slate-700">{{ t.nombre }}</span>
                     </button>
                   </div>
                 </div>
@@ -1047,7 +1109,8 @@ onBeforeUnmount(() => {
         <!-- Hilo de mensajes -->
         <div
           ref="mensajesContainerRef"
-          class="flex-1 overflow-y-auto px-3 sm:px-4 py-3 space-y-2.5 min-h-0"
+          @scroll="cerrarMenuContextual"
+          class="relative z-10 flex-1 overflow-y-auto px-3 sm:px-4 py-3 space-y-2.5 min-h-0"
         >
           <div v-if="cargandoMensajes" class="h-full flex items-center justify-center text-slate-400">
             <Loader2 class="w-5 h-5 animate-spin text-indigo-500" />
@@ -1127,7 +1190,8 @@ onBeforeUnmount(() => {
 
                 <div
                   @dblclick="iniciarRespuesta(msg)"
-                  class="max-w-[82%] sm:max-w-[74%] rounded-2xl px-3.5 py-2 shadow-xs transition-colors"
+                  @contextmenu.prevent="abrirMenuContextual($event, msg)"
+                  class="max-w-[82%] sm:max-w-[74%] rounded-2xl px-3.5 py-2 shadow-xs transition-colors select-text"
                   :class="
                     msg.remitente_id === currentUid
                       ? 'rounded-br-sm'
@@ -1332,5 +1396,48 @@ onBeforeUnmount(() => {
         </form>
       </section>
     </div>
+
+    <!-- Menú contextual al hacer clic derecho sobre un mensaje -->
+    <Teleport to="body">
+      <div
+        v-if="menuContextual.abierto && menuContextual.msg"
+        class="fixed inset-0 z-[110]"
+        @click="cerrarMenuContextual"
+        @contextmenu.prevent="cerrarMenuContextual"
+      />
+      <div
+        v-if="menuContextual.abierto && menuContextual.msg"
+        class="fixed z-[120] w-44 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-2xl p-1.5 text-slate-700"
+        :style="{ left: `${menuContextual.x}px`, top: `${menuContextual.y}px` }"
+      >
+        <button
+          type="button"
+          @click="accionMenuResponder"
+          class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+        >
+          <Reply class="w-4 h-4 text-slate-500" />
+          <span>Responder</span>
+        </button>
+        <button
+          type="button"
+          @click="accionMenuCopiar"
+          class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+        >
+          <Copy class="w-4 h-4 text-slate-500" />
+          <span>Copiar</span>
+        </button>
+        <template v-if="puedeEliminarMensaje(menuContextual.msg)">
+          <div class="my-1 border-t border-slate-100" />
+          <button
+            type="button"
+            @click="accionMenuEliminar"
+            class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+          >
+            <Trash2 class="w-4 h-4" />
+            <span>Eliminar</span>
+          </button>
+        </template>
+      </div>
+    </Teleport>
   </div>
 </template>
