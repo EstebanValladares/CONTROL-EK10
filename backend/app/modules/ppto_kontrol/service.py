@@ -11,6 +11,7 @@ from typing import Any, Callable
 import urllib.parse
 
 import requests
+from requests.adapters import HTTPAdapter
 import urllib3
 
 from app.core.aryve_client import get_aryve_credentials
@@ -28,7 +29,9 @@ _SESSION_CACHE: dict[str, tuple[requests.Session, float]] = {}
 _OBRAS_CACHE: tuple[list[dict[str, Any]], float] = ([], 0.0)
 _SCAN_GLOBAL_LOCK = threading.Lock()
 _SCAN_CACHE: dict[int, tuple[dict[str, Any], float]] = {}
-SCAN_CACHE_TTL_SECONDS = 900
+SCAN_CACHE_TTL_SECONDS = 0  # Sin caché: cada escaneo consulta en vivo
+SCAN_WORKERS = 15  # probado con KB2: ~20% más rápido que 10, sin errores
+CLEAN_WORKERS = 5  # conservador para escrituras SaveSuministros en paralelo
 
 
 def _encode_param(obj: dict[str, Any]) -> str:
@@ -64,6 +67,9 @@ def _get_aryve_session(aryve_user: str = "", aryve_pass: str = "") -> requests.S
 
         session = requests.Session()
         session.verify = False
+        adapter = HTTPAdapter(pool_connections=SCAN_WORKERS, pool_maxsize=SCAN_WORKERS)
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
         r_login = session.post(
             f"{ARYVE_BASE}/kontrol/login/validate",
             data={"username": user, "password": pwd, "returnUrl": "", "msj": ""},
@@ -200,6 +206,13 @@ def _extraer_tarjetas_con_jerarquia(wbs_data: Any) -> list[dict[str, Any]]:
     return tarjetas
 
 
+def _es_suministro_negativo(s: dict[str, Any]) -> bool:
+    sid = s.get("ID")
+    scant = float(s.get("Cantidad") or 0.0)
+    simp = float(s.get("Importe") or s.get("ImporteMoneda") or 0.0)
+    return (sid is not None and int(sid) < 0) or scant < 0 or simp < 0
+
+
 def _evaluar_tarjeta(
     session: requests.Session,
     tarjeta: dict[str, Any],
@@ -263,7 +276,7 @@ def _evaluar_tarjeta(
                     sid = s.get("ID")
                     scant = float(s.get("Cantidad") or 0.0)
                     simp = float(s.get("Importe") or s.get("ImporteMoneda") or 0.0)
-                    if (sid is not None and int(sid) < 0) or scant < 0 or simp < 0:
+                    if _es_suministro_negativo(s):
                         ins = s.get("Insumo") or {}
                         um = s.get("UnidadMedida") or (ins.get("UnidadMedida") if isinstance(ins, dict) else None) or {}
                         suministros_negativos.append({
@@ -285,6 +298,7 @@ def _evaluar_tarjeta(
         filas_detalle.append({
             "fila": idx,
             "id_asignacion": id_asignacion,
+            "id_tabulador": id_tabulador,
             "origen": origen or "Original",
             "tipo_kontrol": tipo_kontrol or "SIN TIPO",
             "cantidad": round(cantidad, 8),
@@ -302,6 +316,7 @@ def _evaluar_tarjeta(
     tiene_anomalia = total_suministros_negativos > 0
     return {
         "id_wbs": id_wbs,
+        "id_tabulador": id_tabulador,
         "codigo": tarjeta["codigo"],
         "clave": tarjeta["clave"],
         "nombre": tarjeta["nombre"],
@@ -373,7 +388,7 @@ def escanear_ppto_kontrol_sync(
 
         evaluadas: list[dict[str, Any]] = []
         procesadas = 0
-        with ThreadPoolExecutor(max_workers=10) as pool:
+        with ThreadPoolExecutor(max_workers=SCAN_WORKERS) as pool:
             futs = [pool.submit(_evaluar_tarjeta, session, t, id_tabulador) for t in tarjetas]
             for fut in as_completed(futs):
                 procesadas += 1
@@ -403,6 +418,7 @@ def escanear_ppto_kontrol_sync(
         resultado = {
             "ok": True,
             "desde_cache": False,
+            "id_tabulador": id_tabulador,
             "obra": obra,
             "fecha_escaneo": datetime.now(timezone.utc).isoformat(),
             "duracion_segundos": round(time.perf_counter() - t0, 2),
@@ -417,4 +433,272 @@ def escanear_ppto_kontrol_sync(
             "tarjetas": evaluadas,
         }
         _SCAN_CACHE[obra_id] = (resultado, time.time())
-        return resultado
+
+    # Historial en Firestore (fuera del lock; best-effort, no rompe el escaneo)
+    from app.modules.ppto_kontrol.historial import registrar_escaneo
+    registrar_escaneo(resultado)
+    return resultado
+
+
+def _fetch_suministros(
+    session: requests.Session,
+    id_asignacion: int,
+    id_tipo_kontrol: int,
+    id_wbs: int,
+    id_tabulador: int,
+    param2: bool,
+) -> list[dict[str, Any]]:
+    sum_param = _encode_param({
+        "param0": id_asignacion,
+        "param1": id_tipo_kontrol,
+        "param2": param2,
+        "param3": id_wbs,
+        "param4": id_tabulador,
+        "param6": 1,
+    })
+    r_sum = session.get(
+        f"{ARYVE_BASE}/base/scco/PresupuestoKontroTarjetasAsignacion/Get/GetSuministros/{sum_param}",
+        headers=_base_headers({
+            "x-ek-page-id": "PptoKontrol",
+            "content-type": "application/json; charset=UTF-8",
+        }),
+        timeout=25,
+    )
+    if r_sum.status_code != 200:
+        raise RuntimeError(f"Error consultando GetSuministros (HTTP {r_sum.status_code}).")
+    data = r_sum.json()
+    return data if isinstance(data, list) else []
+
+
+def limpiar_negativos_asignacion_sync(
+    id_wbs: int,
+    id_asignacion: int,
+    id_tabulador: int | None = None,
+    id_obra: int | None = None,
+    aryve_user: str = "",
+    aryve_pass: str = "",
+    session: requests.Session | None = None,
+    verificar: bool = True,
+    negativos_antes_hint: int | None = None,
+) -> dict[str, Any]:
+    """Limpia los suministros negativos (ID < 0) de una asignación vía SaveSuministros HTTP.
+
+    Flujo rápido (3 llamadas en lote / 4-5 con verificación individual):
+      1. POST GetBP/GetAll  → obtiene el objeto base de la asignación.
+      2. GET  GetSuministros (param2=false) → obtiene los suministros editables.
+      3. PUT  Get/SaveSuministros/ → persiste los suministros y les asigna ID positivo.
+      4. (Opcional) GET GetSuministros (param2=true) → verifica cuántos negativos quedan.
+    """
+    t0 = time.perf_counter()
+    if session is None:
+        session = _get_aryve_session(aryve_user, aryve_pass)
+
+    r_all = session.post(
+        f"{ARYVE_BASE}/base/scco/PresupuestoKontroTarjetasAsignacion/GetBP/GetAll",
+        json={"parametros": {"IdWBSTarjeta": int(id_wbs)}},
+        headers=_base_headers({"x-ek-page-id": "PptoKontrol"}),
+        timeout=25,
+    )
+    if r_all.status_code != 200:
+        raise RuntimeError(f"Error consultando GetAll para WBS {id_wbs} (HTTP {r_all.status_code}).")
+
+    rows = r_all.json() or []
+    target_row: dict[str, Any] | None = None
+    for r in rows:
+        if r.get("ID") is not None and int(r["ID"]) == int(id_asignacion):
+            target_row = r
+            break
+    if target_row is None:
+        raise LookupError(f"No se encontró la asignación {id_asignacion} en la tarjeta WBS {id_wbs}.")
+
+    id_tipo_kontrol = int(target_row.get("IdTipoKontrol") or 1)
+    tab_id = int(id_tabulador or target_row.get("IdTabulador") or 0)
+    if not tab_id:
+        obra_id_lookup = int(id_obra or target_row.get("IdObra") or 0)
+        if obra_id_lookup:
+            wbs_param = _encode_param({"idObra": obra_id_lookup, "idTipoWBS": 4, "filtros": None})
+            r_wbs = session.get(
+                f"{ARYVE_BASE}/base/scco/PresupuestoKontrol/GetBP/GetWBS/{wbs_param}",
+                headers=_base_headers({"x-ek-page-id": "PptoKontrol", "content-type": "application/json; charset=UTF-8"}),
+                timeout=25,
+            )
+            if r_wbs.status_code == 200:
+                wbs_json = r_wbs.json()
+                tab_id = int((wbs_json.get("IdTabulador") if isinstance(wbs_json, dict) else None) or 0)
+    if not tab_id:
+        tab_id = 1
+
+    # 1. Contar negativos antes solo si no viene hint del escáner
+    if negativos_antes_hint is not None:
+        negativos_antes = int(negativos_antes_hint)
+    elif verificar:
+        sum_antes_scan = _fetch_suministros(session, int(id_asignacion), id_tipo_kontrol, int(id_wbs), tab_id, param2=True)
+        negativos_antes = sum(1 for s in sum_antes_scan if _es_suministro_negativo(s))
+    else:
+        negativos_antes = 0
+
+    # 2. Leer suministros como lo hace el modal Detalles (param2=False)
+    sum_edit = _fetch_suministros(session, int(id_asignacion), id_tipo_kontrol, int(id_wbs), tab_id, param2=False)
+    if not sum_edit:
+        raise RuntimeError(
+            f"GetSuministros devolvió 0 insumos para asignación {id_asignacion} (tabulador {tab_id}). "
+            "No se envió SaveSuministros para evitar guardar vacío."
+        )
+
+    # 3. Construir payload de SaveSuministros (mismo formato que el PUT del navegador)
+    payload = dict(target_row)
+    payload["IdTabulador"] = tab_id
+    payload["Suministros"] = sum_edit
+    payload["Estado"] = 2
+    payload["TrackChanges"] = True
+    payload["suministrable"] = True
+
+    r_save = session.put(
+        f"{ARYVE_BASE}/base/scco/PresupuestoKontroTarjetasAsignacion/Get/SaveSuministros/",
+        data=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+        headers=_base_headers({
+            "x-ek-page-id": "PptoKontrol",
+            "content-type": "text/plain;charset=UTF-8",
+            "origin": "https://suite.ekloud.net:1445",
+        }),
+        timeout=30,
+    )
+    if r_save.status_code != 200:
+        raise RuntimeError(
+            f"SaveSuministros falló para asignación {id_asignacion} (HTTP {r_save.status_code}): "
+            f"{(r_save.text or '')[:300]}"
+        )
+
+    # 4. Verificación individual opcional (en lote se prefiere un solo re-escaneo al final)
+    negativos_despues: int | None
+    if verificar:
+        sum_despues_scan = _fetch_suministros(session, int(id_asignacion), id_tipo_kontrol, int(id_wbs), tab_id, param2=True)
+        negativos_despues = sum(1 for s in sum_despues_scan if _es_suministro_negativo(s))
+        resueltos = max(0, negativos_antes - negativos_despues)
+        ok = negativos_despues == 0
+    else:
+        negativos_despues = None
+        resueltos = negativos_antes
+        ok = True
+
+    # Invalidar caché de escaneo de la obra cuando es limpieza individual
+    if verificar:
+        obra_cache_id = int(id_obra or target_row.get("IdObra") or 0)
+        if obra_cache_id:
+            _SCAN_CACHE.pop(obra_cache_id, None)
+
+    return {
+        "ok": ok,
+        "verificado": verificar,
+        "id_wbs": int(id_wbs),
+        "id_asignacion": int(id_asignacion),
+        "http_status": r_save.status_code,
+        "suministros_guardados": len(sum_edit),
+        "negativos_antes": negativos_antes,
+        "negativos_despues": negativos_despues,
+        "resueltos": resueltos,
+        "duracion_segundos": round(time.perf_counter() - t0, 2),
+    }
+
+
+def limpiar_negativos_obra_sync(
+    objetivos: list[dict[str, Any]],
+    id_obra: int | None = None,
+    aryve_user: str = "",
+    aryve_pass: str = "",
+    progress_cb: Callable[[int, int, str], None] | None = None,
+    max_workers: int = CLEAN_WORKERS,
+) -> dict[str, Any]:
+    """Limpia en paralelo (3 llamadas HTTP por fila) las asignaciones con negativos de una obra."""
+    t0 = time.perf_counter()
+    total = len(objetivos)
+    if total == 0:
+        return {
+            "ok": True,
+            "total": 0,
+            "limpiadas": 0,
+            "fallidas": 0,
+            "negativos_resueltos": 0,
+            "negativos_restantes": None,
+            "duracion_segundos": 0.0,
+            "detalles": [],
+        }
+
+    if progress_cb:
+        progress_cb(0, total, "Conectando con Aryve...")
+
+    session = _get_aryve_session(aryve_user, aryve_pass)
+    workers = max(1, min(int(max_workers or CLEAN_WORKERS), total))
+    detalles: list[dict[str, Any]] = []
+    limpiadas = 0
+    fallidas = 0
+    resueltos_total = 0
+    procesadas = 0
+
+    def _run_one(obj: dict[str, Any]) -> dict[str, Any]:
+        id_wbs = int(obj["id_wbs"])
+        id_asignacion = int(obj["id_asignacion"])
+        id_tabulador = obj.get("id_tabulador")
+        codigo = str(obj.get("codigo") or id_wbs)
+        nombre = str(obj.get("nombre") or "")
+        hint = obj.get("negativos_antes")
+        try:
+            res = limpiar_negativos_asignacion_sync(
+                id_wbs=id_wbs,
+                id_asignacion=id_asignacion,
+                id_tabulador=int(id_tabulador) if id_tabulador else None,
+                id_obra=id_obra,
+                session=session,
+                verificar=False,
+                negativos_antes_hint=int(hint) if hint is not None else None,
+            )
+            res["codigo"] = codigo
+            res["nombre"] = nombre
+            return res
+        except Exception as exc:
+            return {
+                "ok": False,
+                "verificado": False,
+                "id_wbs": id_wbs,
+                "id_asignacion": id_asignacion,
+                "codigo": codigo,
+                "nombre": nombre,
+                "error": str(exc) or exc.__class__.__name__,
+                "resueltos": 0,
+                "negativos_despues": None,
+            }
+
+    if progress_cb:
+        progress_cb(0, total, f"Limpiando {total} asignación(es) con {workers} hilo(s)...")
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [pool.submit(_run_one, obj) for obj in objetivos]
+        for fut in as_completed(futs):
+            res = fut.result()
+            procesadas += 1
+            detalles.append(res)
+            if res.get("ok"):
+                limpiadas += 1
+                resueltos_total += int(res.get("resueltos") or 0)
+            else:
+                fallidas += 1
+            if progress_cb and (procesadas % 3 == 0 or procesadas == total):
+                progress_cb(
+                    procesadas,
+                    total,
+                    f"Limpiando ({procesadas}/{total})...",
+                )
+
+    if id_obra:
+        _SCAN_CACHE.pop(int(id_obra), None)
+
+    return {
+        "ok": fallidas == 0,
+        "total": total,
+        "limpiadas": limpiadas,
+        "fallidas": fallidas,
+        "negativos_resueltos": resueltos_total,
+        "negativos_restantes": None,
+        "duracion_segundos": round(time.perf_counter() - t0, 2),
+        "detalles": detalles,
+    }

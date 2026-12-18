@@ -16,6 +16,8 @@ from app.modules.login.router import router as login_router
 from app.modules.mapeo.router import router as mapeo_router
 from app.modules.mapeo.service import iniciar_demonio_mapeo
 from app.modules.orden_compra.router import router as orden_compra_router
+from app.modules.ppto_kontrol.programador import iniciar_demonio_programador_pk
+from app.modules.ppto_kontrol.router import router as ppto_kontrol_router
 from app.modules.proveedores.router import router as proveedores_router
 from app.modules.puffy.router import router as puffy_router
 from app.modules.proyectos.router import router as proyectos_router
@@ -29,6 +31,7 @@ settings = get_settings()
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     init_sqlite_schema()
     iniciar_demonio_mapeo(30)
+    iniciar_demonio_programador_pk(20)
     app.state.redis = None
     app.state.arq_pool = None
     try:
@@ -88,3 +91,4 @@ app.include_router(orden_compra_router, prefix="/api/v1")
 app.include_router(proveedores_router, prefix="/api/v1")
 app.include_router(puffy_router, prefix="/api/v1")
 app.include_router(proyectos_gestion_router, prefix="/api/v1")
+app.include_router(ppto_kontrol_router, prefix="/api/v1")

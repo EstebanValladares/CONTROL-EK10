@@ -55,6 +55,12 @@ const router = createRouter({
       component: () => import('@/modules/puffy/views/PuffyView.vue'),
     },
     {
+      path: '/ppto-kontrol',
+      name: 'ppto_kontrol',
+      meta: { title: 'Auditoría PptoKontrol', folder: 'ppto_kontrol' },
+      component: () => import('@/modules/ppto_kontrol/views/PptoKontrolView.vue'),
+    },
+    {
       path: '/dashboard',
       name: 'dashboard',
       component: () => import('@/views/DashboardView.vue'),
