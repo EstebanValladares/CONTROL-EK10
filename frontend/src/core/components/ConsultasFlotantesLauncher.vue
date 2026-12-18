@@ -48,6 +48,8 @@ const MINI_H = 500
 
 const bubblePos = ref({ x: 24, y: 120 })
 const miniPos = ref({ x: 24, y: 80 })
+const bubbleRef = ref<HTMLElement | null>(null)
+const miniChatRef = ref<HTMLElement | null>(null)
 
 let dragTarget: 'bubble' | 'mini' | null = null
 let dragStartX = 0
@@ -272,8 +274,22 @@ function handleDocClick(e: MouseEvent) {
   menuAbierto.value = false
 }
 
+function handleOutsideMiniChat(e: PointerEvent) {
+  if (!chatBurbujaActiva.value || !chatBurbujaAbierta.value) return
+  const target = e.target as HTMLElement | null
+  if (!target) return
+  if (miniChatRef.value?.contains(target)) return
+  if (bubbleRef.value?.contains(target)) return
+  if (target.closest('[data-chat-context-menu]')) return
+  chatBurbujaAbierta.value = false
+}
+
 function handleKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
+    if (chatBurbujaActiva.value && chatBurbujaAbierta.value) {
+      chatBurbujaAbierta.value = false
+      return
+    }
     if (consultaActiva.value) cerrarConsulta()
     else if (menuAbierto.value) menuAbierto.value = false
   }
@@ -294,6 +310,7 @@ watch(
 onMounted(() => {
   initDefaultPositions()
   document.addEventListener('click', handleDocClick)
+  document.addEventListener('pointerdown', handleOutsideMiniChat)
   document.addEventListener('keydown', handleKeydown)
   window.addEventListener('resize', alRedimensionarVentana)
   if (authStore.isAuthenticated) {
@@ -308,6 +325,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocClick)
+  document.removeEventListener('pointerdown', handleOutsideMiniChat)
   document.removeEventListener('keydown', handleKeydown)
   window.removeEventListener('resize', alRedimensionarVentana)
   window.removeEventListener('pointermove', alMoverArrastre)
@@ -548,6 +566,7 @@ onBeforeUnmount(() => {
       <!-- Burbuja flotante estilo Messenger (arrastrable libremente, sin bloquear la pantalla) -->
       <div
         v-if="chatBurbujaActiva"
+        ref="bubbleRef"
         class="fixed z-[90] select-none touch-none group"
         :style="{ left: `${bubblePos.x}px`, top: `${bubblePos.y}px` }"
       >
@@ -600,6 +619,7 @@ onBeforeUnmount(() => {
       >
         <div
           v-if="chatBurbujaActiva && chatBurbujaAbierta"
+          ref="miniChatRef"
           class="fixed z-[95] flex flex-col bg-white border border-slate-200/90 rounded-2xl shadow-[0_20px_55px_rgba(15,23,42,0.22)] overflow-hidden"
           :style="{
             left: `${miniPos.x}px`,

@@ -1536,12 +1536,14 @@ onBeforeUnmount(() => {
     <Teleport to="body">
       <div
         v-if="menuContextual.abierto && menuContextual.msg"
+        data-chat-context-menu
         class="fixed inset-0 z-[110]"
         @click="cerrarMenuContextual"
         @contextmenu.prevent="cerrarMenuContextual"
       />
       <div
         v-if="menuContextual.abierto && menuContextual.msg"
+        data-chat-context-menu
         class="fixed z-[120] w-44 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-2xl p-1.5 text-slate-700"
         :style="{ left: `${menuContextual.x}px`, top: `${menuContextual.y}px` }"
       >
