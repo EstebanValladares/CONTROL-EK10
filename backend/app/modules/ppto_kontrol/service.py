@@ -29,9 +29,10 @@ _SESSION_CACHE: dict[str, tuple[requests.Session, float]] = {}
 _OBRAS_CACHE: tuple[list[dict[str, Any]], float] = ([], 0.0)
 _SCAN_GLOBAL_LOCK = threading.Lock()
 _SCAN_CACHE: dict[int, tuple[dict[str, Any], float]] = {}
-SCAN_CACHE_TTL_SECONDS = 0  # Sin caché: cada escaneo consulta en vivo
-SCAN_WORKERS = 15  # probado con KB2: ~20% más rápido que 10, sin errores
-CLEAN_WORKERS = 5  # conservador para escrituras SaveSuministros en paralelo
+SCAN_CACHE_TTL_SECONDS = 300  # Caché de 5 min para evitar re-escaneos seguidos
+SCAN_WORKERS = 1  # Modo seguro secuencial para no saturar Aryve
+CLEAN_WORKERS = 1  # Modo seguro secuencial para escrituras SaveSuministros
+SCAN_DELAY_SECONDS = 0.15  # Pausa entre tarjetas para cuidar la red/BD de Aryve
 
 
 def _encode_param(obj: dict[str, Any]) -> str:
@@ -421,6 +422,8 @@ def escanear_ppto_kontrol_sync(
                     res = None
                 if res is not None:
                     evaluadas.append(res)
+                if SCAN_DELAY_SECONDS > 0:
+                    time.sleep(SCAN_DELAY_SECONDS)
                 if progress_cb and (procesadas % 5 == 0 or procesadas == total_tarjetas):
                     progress_cb(
                         procesadas,
