@@ -733,43 +733,43 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="w-full overflow-x-clip px-3 sm:px-4 lg:px-5 py-3 sm:py-5 space-y-4">
-    <!-- Selector de vista: Auditoría / Historial -->
+    <!-- Selector de vista: Auditoría / Historial / Programar -->
     <div class="mx-auto max-w-[96rem] flex flex-wrap items-center justify-between gap-2.5">
-      <div class="inline-flex items-center p-1 rounded-2xl bg-slate-100 border border-slate-200/80 shadow-xs">
+      <div class="w-full sm:w-auto grid grid-cols-3 sm:inline-flex items-center p-1 rounded-2xl bg-slate-100 border border-slate-200/80 shadow-xs">
         <button
           type="button"
-          class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer"
+          class="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer"
           :class="tabActiva === 'auditoria' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'"
           @click="tabActiva = 'auditoria'"
         >
-          <ShieldAlert :size="15" />
-          <span>Auditoría</span>
+          <ShieldAlert :size="15" class="shrink-0" />
+          <span class="truncate">Auditoría</span>
         </button>
         <button
           type="button"
-          class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer"
+          class="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer"
           :class="tabActiva === 'historial' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'"
           @click="abrirHistorial"
         >
-          <History :size="15" />
-          <span>Historial</span>
+          <History :size="15" class="shrink-0" />
+          <span class="truncate">Historial</span>
           <span
             v-if="cartera.length"
-            class="ml-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold"
+            class="px-1.5 py-0.5 rounded-md text-[10px] font-bold shrink-0"
             :class="tabActiva === 'historial' ? 'bg-rose-50 text-rose-600' : 'bg-slate-200/70 text-slate-600'"
           >{{ cartera.length }}</span>
         </button>
         <button
           type="button"
-          class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer"
+          class="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer"
           :class="tabActiva === 'programar' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'"
           @click="tabActiva = 'programar'"
         >
-          <CalendarClock :size="15" />
-          <span>Programar</span>
+          <CalendarClock :size="15" class="shrink-0" />
+          <span class="truncate">Programar</span>
           <span
             v-if="progEstadoResumen.enCurso"
-            class="relative flex h-2 w-2"
+            class="relative flex h-2 w-2 shrink-0"
             title="Escaneo en curso"
           >
             <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
@@ -777,12 +777,12 @@ onBeforeUnmount(() => {
           </span>
           <span
             v-else-if="progEstadoResumen.activo"
-            class="h-2 w-2 rounded-full bg-emerald-500"
+            class="h-2 w-2 rounded-full bg-emerald-500 shrink-0"
             title="Programación activa"
           />
           <span
             v-if="progEstadoResumen.totalObras > 0"
-            class="ml-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums"
+            class="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0"
             :class="tabActiva === 'programar' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200/70 text-slate-600'"
           >{{ progEstadoResumen.totalObras }}</span>
         </button>

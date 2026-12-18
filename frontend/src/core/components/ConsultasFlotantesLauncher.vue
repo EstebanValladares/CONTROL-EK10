@@ -77,6 +77,10 @@ function posicionarMiniCercaDeBurbuja() {
   const vh = window.innerHeight
   const w = Math.min(MINI_W, vw - 24)
   const h = Math.min(MINI_H, vh - 24)
+  if (vw < 640) {
+    miniPos.value = clampPos((vw - w) / 2, (vh - h) / 2, w, h)
+    return
+  }
   // Abrir a la izquierda o derecha de la burbuja según de qué lado esté
   const prefX =
     bubblePos.value.x > vw / 2
@@ -550,32 +554,35 @@ onBeforeUnmount(() => {
         <button
           type="button"
           @pointerdown="iniciarArrastre('bubble', $event)"
-          class="relative w-14 h-14 rounded-full shadow-[0_10px_28px_rgba(15,23,42,0.28)] border-2 border-white flex items-center justify-center text-white font-bold text-base cursor-grab active:cursor-grabbing hover:scale-105 active:scale-95 transition-transform"
-          :style="{ background: `linear-gradient(135deg, ${chatBurbujaMeta.accent}, #4f46e5)` }"
+          class="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full shadow-[0_10px_28px_rgba(15,23,42,0.28)] border-2 border-white flex items-center justify-center text-white font-bold text-sm sm:text-base cursor-grab active:cursor-grabbing hover:scale-105 active:scale-95 transition-transform"
+          :style="{ backgroundColor: chatBurbujaMeta.accent }"
           :title="`${chatBurbujaMeta.titulo} · Arrastra para mover o haz clic para abrir`"
         >
-          <Sparkles v-if="chatBurbujaMeta.iniciales === '#'" :size="22" />
+          <Sparkles v-if="chatBurbujaMeta.iniciales === '#'" :size="20" />
           <span v-else>{{ chatBurbujaMeta.iniciales }}</span>
 
           <!-- Mini ícono de chat en esquina inferior derecha (estilo Messenger) -->
-          <span class="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-white text-indigo-600 flex items-center justify-center shadow-sm ring-1 ring-slate-200">
+          <span
+            class="absolute -bottom-0.5 -right-0.5 w-4.5 h-4.5 sm:w-5 sm:h-5 rounded-full bg-white flex items-center justify-center shadow-sm ring-1 ring-slate-200"
+            :style="{ color: chatBurbujaMeta.accent }"
+          >
             <MessageCircle :size="11" :stroke-width="2.5" />
           </span>
 
           <!-- Badge de mensajes no leídos -->
           <span
             v-if="chatNoLeidos > 0"
-            class="absolute -top-1 -right-1 min-w-[20px] h-[20px] px-1 rounded-full bg-emerald-500 text-white text-[10px] font-extrabold flex items-center justify-center ring-2 ring-white shadow-sm"
+            class="absolute -top-1 -right-1 min-w-[18px] h-[18px] sm:min-w-[20px] sm:h-[20px] px-1 rounded-full bg-emerald-500 text-white text-[10px] font-extrabold flex items-center justify-center ring-2 ring-white shadow-sm"
           >
             {{ chatNoLeidos > 99 ? '99+' : chatNoLeidos }}
           </span>
         </button>
 
-        <!-- Botón discreto para cerrar la burbuja al pasar el cursor -->
+        <!-- Botón discreto para cerrar la burbuja -->
         <button
           type="button"
           @click.stop="cerrarChatBurbuja"
-          class="opacity-0 group-hover:opacity-100 absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-slate-800/90 hover:bg-rose-600 text-white flex items-center justify-center shadow-sm transition-all cursor-pointer"
+          class="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-slate-800/90 hover:bg-rose-600 text-white flex items-center justify-center shadow-sm transition-all cursor-pointer"
           title="Quitar burbuja"
         >
           <X :size="11" />
@@ -598,7 +605,7 @@ onBeforeUnmount(() => {
             left: `${miniPos.x}px`,
             top: `${miniPos.y}px`,
             width: `min(${MINI_W}px, calc(100vw - 24px))`,
-            height: `min(${MINI_H}px, calc(100vh - 24px))`,
+            height: `min(${MINI_H}px, calc(100dvh - 24px))`,
           }"
         >
           <!-- Barra superior arrastrable -->

@@ -427,13 +427,13 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2.5 sm:gap-3">
+        <div class="w-full sm:w-auto flex flex-wrap items-center gap-2 sm:gap-3">
           <!-- Switch Activo / Pausado -->
           <button
             type="button"
             role="switch"
             :aria-checked="activo"
-            class="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer"
+            class="flex-1 sm:flex-initial inline-flex items-center justify-between sm:justify-center gap-2.5 px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer"
             :class="
               activo
                 ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800 hover:bg-emerald-50'
@@ -458,7 +458,7 @@ onBeforeUnmount(() => {
             v-if="!ejecucion.en_curso"
             type="button"
             :disabled="accionando || obrasSeleccionadas.length === 0"
-            class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer shadow-xs"
+            class="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer shadow-xs"
             @click="lanzarAhora"
           >
             <Loader2 v-if="accionando" :size="14" class="animate-spin" />
@@ -469,7 +469,7 @@ onBeforeUnmount(() => {
             v-else
             type="button"
             :disabled="accionando"
-            class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 transition cursor-pointer shadow-xs"
+            class="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 transition cursor-pointer shadow-xs"
             @click="detenerAhora"
           >
             <Square :size="13" />
@@ -546,7 +546,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="max-h-[29rem] overflow-y-auto divide-y divide-slate-100/80 p-1.5">
+        <div class="max-h-[42vh] lg:max-h-[29rem] overflow-y-auto divide-y divide-slate-100/80 p-1.5">
           <div
             v-if="props.loadingObras && props.obrasCatalogo.length === 0"
             class="py-12 flex flex-col items-center justify-center gap-2 text-slate-400 text-xs"
@@ -629,7 +629,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="max-h-[29rem] overflow-y-auto p-3 space-y-2">
+        <div class="max-h-[42vh] lg:max-h-[29rem] overflow-y-auto p-3 space-y-2">
           <div
             v-if="cargando"
             class="py-14 flex flex-col items-center justify-center gap-2 text-slate-400 text-xs"
@@ -870,13 +870,13 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="grid grid-cols-7 gap-1">
+          <div class="grid grid-cols-7 gap-1.5 sm:gap-1">
             <button
               v-for="d in DIAS_SEMANA"
               :key="d.idx"
               type="button"
               :title="d.nombre"
-              class="h-8 rounded-xl text-xs font-bold transition cursor-pointer"
+              class="h-9 sm:h-8 rounded-xl text-xs font-bold transition cursor-pointer"
               :class="
                 dias.includes(d.idx)
                   ? 'bg-slate-900 text-white shadow-xs'

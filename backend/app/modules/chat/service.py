@@ -90,6 +90,15 @@ def _get_conn() -> sqlite3.Connection:
                     )
                     """
                 )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS chat_preferencias_usuario (
+                        usuario_id TEXT PRIMARY KEY,
+                        tema_id TEXT NOT NULL DEFAULT 'indigo',
+                        actualizado_en TEXT DEFAULT ''
+                    )
+                    """
+                )
                 conn.commit()
                 _db_initialized = True
     return conn
@@ -652,5 +661,54 @@ def obtener_resumen_no_leidos_sync(usuario_id: str) -> dict[str, Any]:
                 "general_no_leidos": gen_unread,
                 "en_linea": en_linea,
             }
+        finally:
+            conn.close()
+
+
+_TEMAS_VALIDOS = {"lavanda", "rosa", "durazno", "menta", "cielo", "purpura", "indigo", "grafito"}
+
+
+def obtener_tema_usuario_sync(usuario_id: str) -> dict[str, Any]:
+    uid = str(usuario_id or "").strip().lower()
+    if not uid:
+        return {"ok": True, "tema_id": "indigo"}
+    with _db_lock:
+        conn = _get_conn()
+        try:
+            row = conn.execute(
+                "SELECT tema_id FROM chat_preferencias_usuario WHERE usuario_id = ?",
+                (uid,),
+            ).fetchone()
+            tema = str(row["tema_id"]).strip().lower() if row and row["tema_id"] else "indigo"
+            if tema not in _TEMAS_VALIDOS:
+                tema = "indigo"
+            return {"ok": True, "tema_id": tema}
+        finally:
+            conn.close()
+
+
+def guardar_tema_usuario_sync(usuario_id: str, tema_id: str) -> dict[str, Any]:
+    uid = str(usuario_id or "").strip().lower()
+    tema = str(tema_id or "").strip().lower()
+    if tema not in _TEMAS_VALIDOS:
+        return {"ok": False, "error": "Tema inválido."}
+    if not uid:
+        return {"ok": True, "tema_id": tema}
+    ahora_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with _db_lock:
+        conn = _get_conn()
+        try:
+            conn.execute(
+                """
+                INSERT INTO chat_preferencias_usuario (usuario_id, tema_id, actualizado_en)
+                VALUES (?, ?, ?)
+                ON CONFLICT(usuario_id) DO UPDATE SET
+                    tema_id = excluded.tema_id,
+                    actualizado_en = excluded.actualizado_en
+                """,
+                (uid, tema, ahora_str),
+            )
+            conn.commit()
+            return {"ok": True, "tema_id": tema}
         finally:
             conn.close()

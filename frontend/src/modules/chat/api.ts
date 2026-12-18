@@ -172,3 +172,14 @@ export function postVaciarChat(canal: string): Promise<{ ok: boolean; eliminados
     body: JSON.stringify({ canal }),
   })
 }
+
+export function fetchChatTema(): Promise<{ ok: boolean; tema_id: string }> {
+  return chatFetch('/chat/tema')
+}
+
+export function putChatTema(temaId: string): Promise<{ ok: boolean; tema_id: string }> {
+  return chatFetch('/chat/tema', {
+    method: 'PUT',
+    body: JSON.stringify({ tema_id: temaId }),
+  })
+}

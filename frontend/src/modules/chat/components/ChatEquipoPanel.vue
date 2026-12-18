@@ -21,11 +21,13 @@ import { useAuthStore } from '../../login/store'
 import {
   deleteChatMensaje,
   fetchChatMensajes,
+  fetchChatTema,
   fetchChatUsuarios,
   postChatEscribiendo,
   postChatPresencia,
   postEnviarMensaje,
   postVaciarChat,
+  putChatTema,
   type ChatEscribiendoUser,
   type ChatGeneralInfo,
   type ChatMensaje,
@@ -293,17 +295,31 @@ const CHAT_THEMES: ChatTheme[] = [
 const themeStorageKey = computed(() => `ek10_chat_theme_${currentUid.value || 'anon'}`)
 const temaId = ref<string>('indigo')
 
-function cargarTemaGuardado() {
+async function cargarTemaGuardado() {
   try {
     const saved = localStorage.getItem(themeStorageKey.value)
     if (saved && CHAT_THEMES.some((t) => t.id === saved)) {
       temaId.value = saved
-      return
+    } else {
+      temaId.value = 'indigo'
     }
   } catch {
-    // ignore storage errors
+    temaId.value = 'indigo'
   }
-  temaId.value = 'indigo'
+  if (!currentUid.value) return
+  try {
+    const res = await fetchChatTema()
+    if (res.tema_id && CHAT_THEMES.some((t) => t.id === res.tema_id)) {
+      temaId.value = res.tema_id
+      try {
+        localStorage.setItem(themeStorageKey.value, res.tema_id)
+      } catch {
+        // ignore storage errors
+      }
+    }
+  } catch {
+    // keep local fallback
+  }
 }
 
 function elegirTema(id: string) {
@@ -313,6 +329,9 @@ function elegirTema(id: string) {
     localStorage.setItem(themeStorageKey.value, id)
   } catch {
     // ignore storage errors
+  }
+  if (currentUid.value) {
+    void putChatTema(id).catch(() => {})
   }
 }
 
@@ -593,15 +612,40 @@ async function copiarTextoMensaje(msg: ChatMensaje) {
   }
 }
 
-function abrirMenuContextual(ev: MouseEvent, msg: ChatMensaje) {
+let longPressTimer: number | null = null
+
+function abrirMenuContextualCoords(clientX: number, clientY: number, msg: ChatMensaje) {
   selectorTemaAbierto.value = false
   const menuW = 188
   const menuH = puedeEliminarMensaje(msg) ? 136 : 92
   const vw = window.innerWidth
   const vh = window.innerHeight
-  const x = Math.max(8, Math.min(ev.clientX, vw - menuW - 8))
-  const y = Math.max(8, Math.min(ev.clientY, vh - menuH - 8))
+  const x = Math.max(8, Math.min(clientX, vw - menuW - 8))
+  const y = Math.max(8, Math.min(clientY, vh - menuH - 8))
   menuContextual.value = { abierto: true, x, y, msg }
+}
+
+function abrirMenuContextual(ev: MouseEvent, msg: ChatMensaje) {
+  abrirMenuContextualCoords(ev.clientX, ev.clientY, msg)
+}
+
+function iniciarToqueLargo(ev: TouchEvent, msg: ChatMensaje) {
+  if (longPressTimer !== null) window.clearTimeout(longPressTimer)
+  const touch = ev.touches[0]
+  if (!touch) return
+  const tx = touch.clientX
+  const ty = touch.clientY
+  longPressTimer = window.setTimeout(() => {
+    longPressTimer = null
+    abrirMenuContextualCoords(tx, ty, msg)
+  }, 460)
+}
+
+function cancelarToqueLargo() {
+  if (longPressTimer !== null) {
+    window.clearTimeout(longPressTimer)
+    longPressTimer = null
+  }
 }
 
 function cerrarMenuContextual() {
@@ -746,6 +790,7 @@ onBeforeUnmount(() => {
   }
   if (highlightTimer !== null) window.clearTimeout(highlightTimer)
   if (copyTimer !== null) window.clearTimeout(copyTimer)
+  if (longPressTimer !== null) window.clearTimeout(longPressTimer)
 })
 </script>
 
@@ -1061,7 +1106,7 @@ onBeforeUnmount(() => {
                   :style="{ backgroundColor: temaActual.swatch }"
                 />
                 <Palette class="w-3.5 h-3.5 text-slate-500" />
-                <span class="hidden md:inline">Tema</span>
+                <span v-if="!props.modoFlotante" class="hidden md:inline">Tema</span>
               </button>
 
               <!-- Backdrop invisible para cerrar popover al hacer clic fuera -->
@@ -1074,7 +1119,7 @@ onBeforeUnmount(() => {
               <!-- Popover de temas pastel y clásicos -->
               <div
                 v-if="selectorTemaAbierto"
-                class="absolute right-0 top-full mt-2 z-50 w-72 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3.5 space-y-3"
+                class="absolute right-0 top-full mt-2 z-50 w-[min(18rem,calc(100vw-2rem))] rounded-2xl bg-white border border-slate-200 shadow-2xl p-3.5 space-y-3"
               >
                 <div class="flex items-center justify-between">
                   <div>
@@ -1174,7 +1219,7 @@ onBeforeUnmount(() => {
                 title="Eliminar mensajes de esta conversación"
               >
                 <Trash2 class="w-3.5 h-3.5" />
-                <span class="hidden sm:inline">Vaciar</span>
+                <span v-if="!props.modoFlotante" class="hidden sm:inline">Vaciar</span>
               </button>
             </template>
           </div>
@@ -1276,6 +1321,9 @@ onBeforeUnmount(() => {
                 <div
                   @dblclick="iniciarRespuesta(msg)"
                   @contextmenu.prevent="abrirMenuContextual($event, msg)"
+                  @touchstart.passive="iniciarToqueLargo($event, msg)"
+                  @touchend="cancelarToqueLargo"
+                  @touchmove="cancelarToqueLargo"
                   class="max-w-[82%] sm:max-w-[74%] rounded-2xl px-3.5 py-2 shadow-xs transition-colors select-text"
                   :class="
                     msg.remitente_id === currentUid
@@ -1462,9 +1510,11 @@ onBeforeUnmount(() => {
             :placeholder="
               respondiendoA
                 ? `Responder a ${respondiendoA.remitente_id === currentUid ? 'tu mensaje' : respondiendoA.remitente_nombre}...`
-                : canalActual === 'general'
-                  ? 'Escribe un mensaje para todo el equipo...'
-                  : `Escribe un mensaje para ${contactoActivo?.nombre || 'el usuario'}...`
+                : props.modoFlotante
+                  ? 'Escribe un mensaje...'
+                  : canalActual === 'general'
+                    ? 'Escribe un mensaje para todo el equipo...'
+                    : `Escribe un mensaje para ${contactoActivo?.nombre || 'el usuario'}...`
             "
             class="flex-1 resize-none px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300/60 focus:bg-white max-h-28 leading-snug"
           />
