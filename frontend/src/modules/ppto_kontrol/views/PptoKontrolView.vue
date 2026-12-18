@@ -40,6 +40,7 @@ type FiltroVista = 'anomalias' | 'fraccionadas' | 'todas'
 type TabVista = 'auditoria' | 'historial' | 'programar'
 
 const tabActiva = ref<TabVista>('auditoria')
+const moduloPausado = true
 const progEstadoResumen = ref({ activo: false, enCurso: false, totalObras: 0 })
 const obras = ref<ObraKontrol[]>([])
 const loadingObras = ref(false)
@@ -1358,6 +1359,20 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <!-- Aviso de pausa temporal -->
+      <div
+        v-if="moduloPausado"
+        class="rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs sm:text-sm text-amber-900 flex items-start gap-2.5 shadow-xs"
+      >
+        <AlertTriangle :size="17" class="shrink-0 text-amber-600 mt-0.5" />
+        <div>
+          <p class="font-bold">Auditoría en vivo pausada temporalmente</p>
+          <p class="text-xs text-amber-800/90 mt-0.5">
+            Los escaneos y limpiezas hacia Aryve están en pausa por revisión con TI para proteger la red. Puedes seguir consultando tus registros guardados en <strong>Historial</strong>.
+          </p>
+        </div>
+      </div>
+
       <!-- Barra de selección de obra -->
       <form
         class="flex flex-col sm:flex-row gap-2.5"
@@ -1388,12 +1403,12 @@ onBeforeUnmount(() => {
 
         <button
           type="submit"
-          :disabled="loadingScan"
-          class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold shadow-sm transition cursor-pointer shrink-0"
+          :disabled="moduloPausado || loadingScan"
+          class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold shadow-sm transition cursor-pointer shrink-0"
         >
           <Loader2 v-if="loadingScan" :size="16" class="animate-spin" />
           <RefreshCw v-else :size="16" />
-          <span>{{ loadingScan ? 'Escaneando obra...' : 'Escanear obra' }}</span>
+          <span>{{ moduloPausado ? 'En pausa' : loadingScan ? 'Escaneando obra...' : 'Escanear obra' }}</span>
         </button>
 
         <button

@@ -47,6 +47,7 @@ const DIAS_SEMANA = [
 ]
 
 const HORAS_RAPIDAS = ['08:00', '09:00', '13:00', '18:00', '21:00']
+const moduloPausado = true
 
 const cargando = ref(true)
 const guardando = ref(false)
@@ -457,13 +458,13 @@ onBeforeUnmount(() => {
           <button
             v-if="!ejecucion.en_curso"
             type="button"
-            :disabled="accionando || obrasSeleccionadas.length === 0"
+            :disabled="moduloPausado || accionando || obrasSeleccionadas.length === 0"
             class="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer shadow-xs"
             @click="lanzarAhora"
           >
             <Loader2 v-if="accionando" :size="14" class="animate-spin" />
             <Play v-else :size="14" />
-            <span>Ejecutar ahora</span>
+            <span>{{ moduloPausado ? 'En pausa' : 'Ejecutar ahora' }}</span>
           </button>
           <button
             v-else

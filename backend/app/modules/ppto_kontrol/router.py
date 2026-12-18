@@ -22,6 +22,15 @@ from app.modules.ppto_kontrol.service import (
 
 router = APIRouter(prefix="/ppto-kontrol", tags=["ppto-kontrol"])
 
+# Pausa de seguridad: bloquea llamadas activas de escaneo/limpieza hacia Aryve (solo Historial local/Firestore)
+PPTO_KONTROL_PAUSADO = True
+_MSG_PAUSA = "Auditoría en vivo pausada temporalmente para proteger la red de Aryve."
+
+
+def _verificar_no_pausado() -> None:
+    if PPTO_KONTROL_PAUSADO:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_MSG_PAUSA)
+
 
 class LimpiarAsignacionRequest(BaseModel):
     id_wbs: int
@@ -108,6 +117,7 @@ async def post_iniciar_escaneo_ppto_kontrol(
     authorization: str | None = Header(default=None),
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ) -> dict[str, Any]:
+    _verificar_no_pausado()
     if not clave_obra.strip() and id_obra is None:
         raise HTTPException(status_code=400, detail="Indica clave_obra o id_obra.")
     u, p = await _optional_creds(authorization, session_cookie)
@@ -210,6 +220,7 @@ async def get_escanear_ppto_kontrol(
     authorization: str | None = Header(default=None),
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ) -> dict[str, Any]:
+    _verificar_no_pausado()
     if not clave_obra.strip() and id_obra is None:
         raise HTTPException(status_code=400, detail="Indica clave_obra o id_obra.")
     u, p = await _optional_creds(authorization, session_cookie)
@@ -234,6 +245,7 @@ async def post_limpiar_asignacion(
     authorization: str | None = Header(default=None),
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ) -> dict[str, Any]:
+    _verificar_no_pausado()
     u, p = await _optional_creds(authorization, session_cookie)
     try:
         return await asyncio.to_thread(
@@ -258,6 +270,7 @@ async def post_iniciar_limpieza_ppto_kontrol(
     authorization: str | None = Header(default=None),
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ) -> dict[str, Any]:
+    _verificar_no_pausado()
     if not body.objetivos:
         raise HTTPException(status_code=400, detail="No se recibieron asignaciones para limpiar.")
     u, p = await _optional_creds(authorization, session_cookie)
@@ -352,6 +365,7 @@ async def post_ejecutar_programacion_ppto_kontrol(
     authorization: str | None = Header(default=None),
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ) -> dict[str, Any]:
+    _verificar_no_pausado()
     u, p = await _optional_creds(authorization, session_cookie)
     try:
         return await asyncio.to_thread(programador.iniciar_ejecucion_manual, u, p)

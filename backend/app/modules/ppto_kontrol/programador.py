@@ -18,6 +18,7 @@ _ACTIVE_RUN_THREAD: threading.Thread | None = None
 _CONFIG_ID = 1
 _DEFAULT_DIAS = [0, 1, 2, 3, 4]  # Lunes a Viernes (0=Lun .. 6=Dom)
 _DEFAULT_HORAS = ["09:00", "18:00"]
+PROGRAMADOR_PAUSADO = True  # Pausa de seguridad mientras TI revisa consultas a Aryve
 
 
 def _ahora_mx() -> datetime:
@@ -461,6 +462,9 @@ def _loop_demonio(intervalo_seg: int = 20) -> None:
     global _ACTIVE_RUN_THREAD
     while True:
         try:
+            if PROGRAMADOR_PAUSADO:
+                time.sleep(intervalo_seg)
+                continue
             with _LOCK:
                 if not _run_en_curso():
                     data = _leer_fila()
