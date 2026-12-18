@@ -40,6 +40,12 @@ export interface ChatUsuariosResponse {
   usuarios: ChatUsuarioItem[]
 }
 
+export interface ChatReplyRef {
+  id: number
+  remitente_nombre: string
+  texto: string
+}
+
 export interface ChatMensaje {
   id: number
   canal: string
@@ -53,6 +59,7 @@ export interface ChatMensaje {
   fecha_hora: string
   hora_corta: string
   leido: boolean
+  reply_to?: ChatReplyRef | null
 }
 
 export interface ChatMensajesResponse {
@@ -145,6 +152,9 @@ export function postEnviarMensaje(payload: {
   texto: string
   destinatario_id?: string
   destinatario_nombre?: string
+  reply_to_id?: number | null
+  reply_to_nombre?: string
+  reply_to_texto?: string
 }): Promise<{ ok: boolean; mensaje: ChatMensaje }> {
   return chatFetch('/chat/enviar', {
     method: 'POST',

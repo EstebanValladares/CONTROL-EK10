@@ -26,6 +26,9 @@ class EnviarMensajeRequest(BaseModel):
     texto: str = Field(..., min_length=1, max_length=2000)
     destinatario_id: str = Field(default="", max_length=120)
     destinatario_nombre: str = Field(default="", max_length=160)
+    reply_to_id: int | None = Field(default=None, ge=1)
+    reply_to_nombre: str = Field(default="", max_length=160)
+    reply_to_texto: str = Field(default="", max_length=300)
 
 
 class EliminarChatRequest(BaseModel):
@@ -143,6 +146,9 @@ async def post_enviar_mensaje(
         body.texto,
         body.destinatario_id,
         body.destinatario_nombre,
+        body.reply_to_id,
+        body.reply_to_nombre,
+        body.reply_to_texto,
     )
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error") or "Error enviando mensaje.")

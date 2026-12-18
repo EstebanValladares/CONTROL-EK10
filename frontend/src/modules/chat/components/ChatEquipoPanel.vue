@@ -4,13 +4,17 @@ import {
   ArrowLeft,
   Check,
   CheckCheck,
+  Copy,
   Hash,
   Loader2,
   MessageSquare,
+  Palette,
+  Reply,
   Search,
   Send,
   Trash2,
   Users,
+  X,
 } from 'lucide-vue-next'
 import { useAuthStore } from '../../login/store'
 import {
@@ -63,6 +67,227 @@ const textoNuevo = ref('')
 const confirmandoVaciar = ref(false)
 const vaciando = ref(false)
 const eliminandoMsgId = ref<number | null>(null)
+const respondiendoA = ref<ChatMensaje | null>(null)
+const mensajeResaltadoId = ref<number | null>(null)
+const copiadoMsgId = ref<number | null>(null)
+const selectorTemaAbierto = ref(false)
+
+interface ChatTheme {
+  id: string
+  nombre: string
+  grupo: 'pastel' | 'clasico'
+  swatch: string
+  bgChat: string
+  bubbleBg: string
+  bubbleText: string
+  bubbleMeta: string
+  bubbleCheckRead: string
+  bubbleCheckSent: string
+  quoteOnMineBg: string
+  quoteOnMineBorder: string
+  quoteOnMineAuthor: string
+  quoteOnOtherBg: string
+  quoteOnOtherBorder: string
+  accent: string
+  accentSoft: string
+  buttonBg: string
+}
+
+const CHAT_THEMES: ChatTheme[] = [
+  {
+    id: 'lavanda',
+    nombre: 'Lavanda',
+    grupo: 'pastel',
+    swatch: '#c4b5fd',
+    bgChat: '#faf7ff',
+    bubbleBg: '#e9d5ff',
+    bubbleText: '#3b0764',
+    bubbleMeta: '#6b21a8',
+    bubbleCheckRead: '#7c3aed',
+    bubbleCheckSent: '#9333ea',
+    quoteOnMineBg: 'rgba(255, 255, 255, 0.58)',
+    quoteOnMineBorder: '#8b5cf6',
+    quoteOnMineAuthor: '#6d28d9',
+    quoteOnOtherBg: '#f5f3ff',
+    quoteOnOtherBorder: '#a78bfa',
+    accent: '#7c3aed',
+    accentSoft: '#f3e8ff',
+    buttonBg: '#7c3aed',
+  },
+  {
+    id: 'rosa',
+    nombre: 'Rosa',
+    grupo: 'pastel',
+    swatch: '#f9a8d4',
+    bgChat: '#fff6f9',
+    bubbleBg: '#fce7f3',
+    bubbleText: '#831843',
+    bubbleMeta: '#9d174d',
+    bubbleCheckRead: '#db2777',
+    bubbleCheckSent: '#ec4899',
+    quoteOnMineBg: 'rgba(255, 255, 255, 0.62)',
+    quoteOnMineBorder: '#ec4899',
+    quoteOnMineAuthor: '#be185d',
+    quoteOnOtherBg: '#fdf2f8',
+    quoteOnOtherBorder: '#f472b6',
+    accent: '#db2777',
+    accentSoft: '#fce7f3',
+    buttonBg: '#db2777',
+  },
+  {
+    id: 'durazno',
+    nombre: 'Durazno',
+    grupo: 'pastel',
+    swatch: '#fdba74',
+    bgChat: '#fffaf5',
+    bubbleBg: '#ffedd5',
+    bubbleText: '#7c2d12',
+    bubbleMeta: '#9a3412',
+    bubbleCheckRead: '#ea580c',
+    bubbleCheckSent: '#f97316',
+    quoteOnMineBg: 'rgba(255, 255, 255, 0.62)',
+    quoteOnMineBorder: '#f97316',
+    quoteOnMineAuthor: '#c2410c',
+    quoteOnOtherBg: '#fff7ed',
+    quoteOnOtherBorder: '#fb923c',
+    accent: '#ea580c',
+    accentSoft: '#ffedd5',
+    buttonBg: '#ea580c',
+  },
+  {
+    id: 'menta',
+    nombre: 'Menta',
+    grupo: 'pastel',
+    swatch: '#6ee7b7',
+    bgChat: '#f2fdf7',
+    bubbleBg: '#d1fae5',
+    bubbleText: '#064e3b',
+    bubbleMeta: '#047857',
+    bubbleCheckRead: '#059669',
+    bubbleCheckSent: '#10b981',
+    quoteOnMineBg: 'rgba(255, 255, 255, 0.6)',
+    quoteOnMineBorder: '#10b981',
+    quoteOnMineAuthor: '#047857',
+    quoteOnOtherBg: '#ecfdf5',
+    quoteOnOtherBorder: '#34d399',
+    accent: '#059669',
+    accentSoft: '#d1fae5',
+    buttonBg: '#059669',
+  },
+  {
+    id: 'cielo',
+    nombre: 'Cielo',
+    grupo: 'pastel',
+    swatch: '#93c5fd',
+    bgChat: '#f4f9ff',
+    bubbleBg: '#dbeafe',
+    bubbleText: '#1e3a8a',
+    bubbleMeta: '#1d4ed8',
+    bubbleCheckRead: '#2563eb',
+    bubbleCheckSent: '#3b82f6',
+    quoteOnMineBg: 'rgba(255, 255, 255, 0.62)',
+    quoteOnMineBorder: '#3b82f6',
+    quoteOnMineAuthor: '#1d4ed8',
+    quoteOnOtherBg: '#eff6ff',
+    quoteOnOtherBorder: '#60a5fa',
+    accent: '#2563eb',
+    accentSoft: '#dbeafe',
+    buttonBg: '#2563eb',
+  },
+  {
+    id: 'purpura',
+    nombre: 'Messenger',
+    grupo: 'clasico',
+    swatch: '#9333ea',
+    bgChat: '#faf7ff',
+    bubbleBg: 'linear-gradient(135deg, #7c3aed 0%, #a855f7 100%)',
+    bubbleText: '#ffffff',
+    bubbleMeta: 'rgba(255, 255, 255, 0.82)',
+    bubbleCheckRead: '#86efac',
+    bubbleCheckSent: 'rgba(255, 255, 255, 0.78)',
+    quoteOnMineBg: 'rgba(255, 255, 255, 0.16)',
+    quoteOnMineBorder: '#f5d0fe',
+    quoteOnMineAuthor: '#ffffff',
+    quoteOnOtherBg: '#f5f3ff',
+    quoteOnOtherBorder: '#9333ea',
+    accent: '#9333ea',
+    accentSoft: '#f3e8ff',
+    buttonBg: '#9333ea',
+  },
+  {
+    id: 'indigo',
+    nombre: 'Indigo',
+    grupo: 'clasico',
+    swatch: '#4f46e5',
+    bgChat: '#f8fafc',
+    bubbleBg: '#4f46e5',
+    bubbleText: '#ffffff',
+    bubbleMeta: 'rgba(224, 231, 255, 0.9)',
+    bubbleCheckRead: '#6ee7b7',
+    bubbleCheckSent: '#c7d2fe',
+    quoteOnMineBg: 'rgba(255, 255, 255, 0.15)',
+    quoteOnMineBorder: '#a5b4fc',
+    quoteOnMineAuthor: '#ffffff',
+    quoteOnOtherBg: '#eef2ff',
+    quoteOnOtherBorder: '#6366f1',
+    accent: '#4f46e5',
+    accentSoft: '#e0e7ff',
+    buttonBg: '#4f46e5',
+  },
+  {
+    id: 'grafito',
+    nombre: 'Grafito',
+    grupo: 'clasico',
+    swatch: '#334155',
+    bgChat: '#f8fafc',
+    bubbleBg: '#334155',
+    bubbleText: '#ffffff',
+    bubbleMeta: 'rgba(226, 232, 240, 0.85)',
+    bubbleCheckRead: '#6ee7b7',
+    bubbleCheckSent: '#cbd5e1',
+    quoteOnMineBg: 'rgba(255, 255, 255, 0.14)',
+    quoteOnMineBorder: '#94a3b8',
+    quoteOnMineAuthor: '#ffffff',
+    quoteOnOtherBg: '#f1f5f9',
+    quoteOnOtherBorder: '#64748b',
+    accent: '#334155',
+    accentSoft: '#e2e8f0',
+    buttonBg: '#334155',
+  },
+]
+
+const themeStorageKey = computed(() => `ek10_chat_theme_${currentUid.value || 'anon'}`)
+const temaId = ref<string>('indigo')
+
+function cargarTemaGuardado() {
+  try {
+    const saved = localStorage.getItem(themeStorageKey.value)
+    if (saved && CHAT_THEMES.some((t) => t.id === saved)) {
+      temaId.value = saved
+      return
+    }
+  } catch {
+    // ignore storage errors
+  }
+  temaId.value = 'indigo'
+}
+
+function elegirTema(id: string) {
+  temaId.value = id
+  selectorTemaAbierto.value = false
+  try {
+    localStorage.setItem(themeStorageKey.value, id)
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const temaActual = computed<ChatTheme>(
+  () => CHAT_THEMES.find((t) => t.id === temaId.value) ?? CHAT_THEMES[6]!,
+)
+
+let highlightTimer: number | null = null
+let copyTimer: number | null = null
 
 const mensajesContainerRef = ref<HTMLElement | null>(null)
 const inputMensajeRef = ref<HTMLTextAreaElement | null>(null)
@@ -251,6 +476,8 @@ function alEscribirTexto() {
 
 async function seleccionarCanal(canal: string) {
   confirmandoVaciar.value = false
+  respondiendoA.value = null
+  selectorTemaAbierto.value = false
   vistaMovil.value = 'chat'
   if (canalActual.value === canal && mensajes.value.length > 0) {
     await scrollAlFondo(true)
@@ -277,13 +504,18 @@ async function enviar() {
   detenerEstadoEscribiendo(canalEnvio, destIdEnvio)
   try {
     const contacto = contactoActivo.value
+    const reply = respondiendoA.value
     const res = await postEnviarMensaje({
       canal: canalEnvio,
       texto,
       destinatario_id: contacto ? contacto.usuario_id : '',
       destinatario_nombre: contacto ? contacto.nombre : '',
+      reply_to_id: reply ? reply.id : null,
+      reply_to_nombre: reply ? reply.remitente_nombre : '',
+      reply_to_texto: reply ? reply.texto.slice(0, 220) : '',
     })
     textoNuevo.value = ''
+    respondiendoA.value = null
     mensajes.value = [...mensajes.value, res.mensaje]
     await scrollAlFondo(true)
     await cargarDirectorio(true)
@@ -296,10 +528,48 @@ async function enviar() {
 }
 
 function manejarTecla(ev: KeyboardEvent) {
+  if (ev.key === 'Escape' && respondiendoA.value) {
+    ev.preventDefault()
+    respondiendoA.value = null
+    return
+  }
   if (ev.key === 'Enter' && !ev.shiftKey) {
     ev.preventDefault()
     void enviar()
   }
+}
+
+function iniciarRespuesta(msg: ChatMensaje) {
+  respondiendoA.value = msg
+  void nextTick(() => {
+    inputMensajeRef.value?.focus()
+  })
+}
+
+async function copiarTextoMensaje(msg: ChatMensaje) {
+  try {
+    await navigator.clipboard.writeText(msg.texto)
+    copiadoMsgId.value = msg.id
+    if (copyTimer !== null) window.clearTimeout(copyTimer)
+    copyTimer = window.setTimeout(() => {
+      copiadoMsgId.value = null
+    }, 1500)
+  } catch {
+    // ignore clipboard errors
+  }
+}
+
+function irAMensajeOriginal(msgId: number) {
+  const container = mensajesContainerRef.value
+  if (!container) return
+  const target = container.querySelector(`[data-msg-id="${msgId}"]`) as HTMLElement | null
+  if (!target) return
+  target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  mensajeResaltadoId.value = msgId
+  if (highlightTimer !== null) window.clearTimeout(highlightTimer)
+  highlightTimer = window.setTimeout(() => {
+    mensajeResaltadoId.value = null
+  }, 1600)
 }
 
 async function borrarMensaje(msg: ChatMensaje) {
@@ -337,7 +607,12 @@ async function vaciarConversacion() {
 
 watch(canalActual, () => {
   confirmandoVaciar.value = false
+  respondiendoA.value = null
 })
+
+watch(currentUid, () => {
+  cargarTemaGuardado()
+}, { immediate: true })
 
 onMounted(async () => {
   try {
@@ -365,6 +640,8 @@ onBeforeUnmount(() => {
     window.clearInterval(pollTimer)
     pollTimer = null
   }
+  if (highlightTimer !== null) window.clearTimeout(highlightTimer)
+  if (copyTimer !== null) window.clearTimeout(copyTimer)
 })
 </script>
 
@@ -550,11 +827,12 @@ onBeforeUnmount(() => {
 
       <!-- Área principal de conversación -->
       <section
-        class="flex-1 flex-col min-w-0 min-h-0 bg-slate-50"
+        class="flex-1 flex-col min-w-0 min-h-0 transition-colors duration-300"
+        :style="{ backgroundColor: temaActual.bgChat }"
         :class="vistaMovil === 'chat' ? 'flex' : 'hidden sm:flex'"
       >
         <!-- Header conversación -->
-        <div class="px-3 sm:px-4 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+        <div class="relative px-3 sm:px-4 py-2.5 bg-white/95 backdrop-blur-xs border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
           <div class="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -566,7 +844,10 @@ onBeforeUnmount(() => {
             </button>
 
             <template v-if="canalActual === 'general'">
-              <div class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+              <div
+                class="w-8 h-8 rounded-xl text-white flex items-center justify-center shrink-0 transition-colors"
+                :style="{ backgroundColor: temaActual.accent }"
+              >
                 <Hash class="w-4 h-4" />
               </div>
               <div class="min-w-0">
@@ -582,7 +863,10 @@ onBeforeUnmount(() => {
 
             <template v-else-if="contactoActivo">
               <div class="relative shrink-0">
-                <div class="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs font-bold">
+                <div
+                  class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-colors"
+                  :style="{ backgroundColor: temaActual.accentSoft, color: temaActual.accent }"
+                >
                   {{ iniciales(contactoActivo.nombre) }}
                 </div>
                 <span
@@ -623,40 +907,129 @@ onBeforeUnmount(() => {
             </template>
           </div>
 
-          <!-- Acción vaciar chat con confirmación inline -->
-          <div
-            v-if="mensajes.length > 0 && (canalActual !== 'general' || isMaster)"
-            class="flex items-center gap-1.5 shrink-0"
-          >
-            <template v-if="confirmandoVaciar">
-              <span class="text-[11px] text-rose-600 font-medium hidden sm:inline">¿Vaciar chat?</span>
+          <!-- Acciones del header: Selector de color personal + Vaciar chat -->
+          <div class="flex items-center gap-1.5 shrink-0">
+            <div class="relative">
               <button
                 type="button"
-                @click="vaciarConversacion"
-                :disabled="vaciando"
-                class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold transition-colors disabled:opacity-60"
+                @click="selectorTemaAbierto = !selectorTemaAbierto"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-600 hover:bg-slate-100 border border-slate-200/80 transition-colors cursor-pointer"
+                title="Personalizar color del chat (solo visible para ti)"
               >
-                {{ vaciando ? 'Vaciando...' : 'Confirmar' }}
+                <span
+                  class="w-3 h-3 rounded-full ring-1 ring-black/10 shrink-0"
+                  :style="{ backgroundColor: temaActual.swatch }"
+                />
+                <Palette class="w-3.5 h-3.5 text-slate-500" />
+                <span class="hidden md:inline">Tema</span>
               </button>
-              <button
-                type="button"
-                @click="confirmandoVaciar = false"
-                :disabled="vaciando"
-                class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-medium transition-colors"
+
+              <!-- Popover de temas pastel y clásicos -->
+              <div
+                v-if="selectorTemaAbierto"
+                class="absolute right-0 top-full mt-2 z-40 w-64 rounded-2xl bg-white border border-slate-200 shadow-xl p-3 space-y-2.5"
               >
-                Cancelar
+                <div class="flex items-center justify-between">
+                  <div>
+                    <p class="text-xs font-bold text-slate-800">Color de tu chat</p>
+                    <p class="text-[10px] text-slate-400">Solo tú ves este color</p>
+                  </div>
+                  <button
+                    type="button"
+                    @click="selectorTemaAbierto = false"
+                    class="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <X class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div class="space-y-1.5">
+                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Tonos pastel</p>
+                  <div class="grid grid-cols-5 gap-1.5">
+                    <button
+                      v-for="t in CHAT_THEMES.filter((x) => x.grupo === 'pastel')"
+                      :key="t.id"
+                      type="button"
+                      @click="elegirTema(t.id)"
+                      class="flex flex-col items-center gap-1 p-1.5 rounded-xl border transition-all cursor-pointer"
+                      :class="
+                        temaId === t.id
+                          ? 'border-slate-800 bg-slate-50 shadow-xs'
+                          : 'border-transparent hover:bg-slate-50'
+                      "
+                      :title="t.nombre"
+                    >
+                      <span
+                        class="w-6 h-6 rounded-full flex items-center justify-center ring-1 ring-black/10"
+                        :style="{ backgroundColor: t.swatch }"
+                      >
+                        <Check v-if="temaId === t.id" class="w-3.5 h-3.5 text-slate-900" :stroke-width="3" />
+                      </span>
+                      <span class="text-[9px] font-medium text-slate-600 truncate max-w-full">{{ t.nombre }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="space-y-1.5 pt-1 border-t border-slate-100">
+                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Clásicos</p>
+                  <div class="grid grid-cols-3 gap-1.5">
+                    <button
+                      v-for="t in CHAT_THEMES.filter((x) => x.grupo === 'clasico')"
+                      :key="t.id"
+                      type="button"
+                      @click="elegirTema(t.id)"
+                      class="flex items-center gap-1.5 px-2 py-1.5 rounded-xl border transition-all cursor-pointer"
+                      :class="
+                        temaId === t.id
+                          ? 'border-slate-800 bg-slate-50 shadow-xs'
+                          : 'border-slate-100 hover:bg-slate-50'
+                      "
+                    >
+                      <span
+                        class="w-4 h-4 rounded-full flex items-center justify-center shrink-0"
+                        :style="{ background: t.bubbleBg }"
+                      >
+                        <Check v-if="temaId === t.id" class="w-2.5 h-2.5 text-white" :stroke-width="3" />
+                      </span>
+                      <span class="text-[10px] font-medium text-slate-700 truncate">{{ t.nombre }}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Acción vaciar chat con confirmación inline -->
+            <template v-if="mensajes.length > 0 && (canalActual !== 'general' || isMaster)">
+              <template v-if="confirmandoVaciar">
+                <span class="text-[11px] text-rose-600 font-medium hidden sm:inline">¿Vaciar chat?</span>
+                <button
+                  type="button"
+                  @click="vaciarConversacion"
+                  :disabled="vaciando"
+                  class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold transition-colors disabled:opacity-60"
+                >
+                  {{ vaciando ? 'Vaciando...' : 'Confirmar' }}
+                </button>
+                <button
+                  type="button"
+                  @click="confirmandoVaciar = false"
+                  :disabled="vaciando"
+                  class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-medium transition-colors"
+                >
+                  Cancelar
+                </button>
+              </template>
+              <button
+                v-else
+                type="button"
+                @click="confirmandoVaciar = true"
+                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors cursor-pointer"
+                title="Eliminar mensajes de esta conversación"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+                <span class="hidden sm:inline">Vaciar</span>
               </button>
             </template>
-            <button
-              v-else
-              type="button"
-              @click="confirmandoVaciar = true"
-              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors"
-              title="Eliminar mensajes de esta conversación"
-            >
-              <Trash2 class="w-3.5 h-3.5" />
-              <span class="hidden sm:inline">Vaciar</span>
-            </button>
           </div>
         </div>
 
@@ -710,35 +1083,67 @@ onBeforeUnmount(() => {
 
               <!-- Burbuja -->
               <div
-                class="group flex items-end gap-1.5"
-                :class="msg.remitente_id === currentUid ? 'justify-end' : 'justify-start'"
+                :data-msg-id="msg.id"
+                class="group flex items-end gap-1.5 rounded-2xl transition-all duration-300"
+                :class="[
+                  msg.remitente_id === currentUid ? 'justify-end' : 'justify-start',
+                  mensajeResaltadoId === msg.id ? 'ring-2 ring-offset-2 ring-amber-400/80 bg-amber-100/40 px-1 py-0.5' : '',
+                ]"
               >
-                <!-- Botón eliminar (mensaje propio) -->
-                <button
-                  v-if="msg.remitente_id === currentUid && puedeEliminarMensaje(msg)"
-                  type="button"
-                  @click="borrarMensaje(msg)"
-                  :disabled="eliminandoMsgId === msg.id"
-                  class="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-all shrink-0"
-                  title="Eliminar mensaje"
+                <!-- Acciones (mensaje propio: izquierda) -->
+                <div
+                  v-if="msg.remitente_id === currentUid"
+                  class="flex items-center gap-0.5 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0"
                 >
-                  <Loader2 v-if="eliminandoMsgId === msg.id" class="w-3.5 h-3.5 animate-spin" />
-                  <Trash2 v-else class="w-3.5 h-3.5" />
-                </button>
+                  <button
+                    type="button"
+                    @click="iniciarRespuesta(msg)"
+                    class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-white/90 transition-colors cursor-pointer"
+                    title="Responder"
+                  >
+                    <Reply class="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    @click="copiarTextoMensaje(msg)"
+                    class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-white/90 transition-colors cursor-pointer"
+                    title="Copiar texto"
+                  >
+                    <Check v-if="copiadoMsgId === msg.id" class="w-3.5 h-3.5 text-emerald-600" />
+                    <Copy v-else class="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    v-if="puedeEliminarMensaje(msg)"
+                    type="button"
+                    @click="borrarMensaje(msg)"
+                    :disabled="eliminandoMsgId === msg.id"
+                    class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                    title="Eliminar mensaje"
+                  >
+                    <Loader2 v-if="eliminandoMsgId === msg.id" class="w-3.5 h-3.5 animate-spin" />
+                    <Trash2 v-else class="w-3.5 h-3.5" />
+                  </button>
+                </div>
 
                 <div
-                  class="max-w-[82%] sm:max-w-[74%] rounded-2xl px-3.5 py-2 shadow-xs"
+                  @dblclick="iniciarRespuesta(msg)"
+                  class="max-w-[82%] sm:max-w-[74%] rounded-2xl px-3.5 py-2 shadow-xs transition-colors"
                   :class="
                     msg.remitente_id === currentUid
-                      ? 'bg-indigo-600 text-white rounded-br-sm'
-                      : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
+                      ? 'rounded-br-sm'
+                      : 'bg-white border border-slate-200/90 text-slate-800 rounded-bl-sm'
+                  "
+                  :style="
+                    msg.remitente_id === currentUid
+                      ? { background: temaActual.bubbleBg, color: temaActual.bubbleText }
+                      : undefined
                   "
                 >
                   <div
                     v-if="canalActual === 'general' && msg.remitente_id !== currentUid"
                     class="flex items-center gap-1.5 mb-0.5"
                   >
-                    <span class="text-[11px] font-semibold text-indigo-700">
+                    <span class="text-[11px] font-semibold" :style="{ color: temaActual.accent }">
                       {{ msg.remitente_nombre }}
                     </span>
                     <span
@@ -749,32 +1154,101 @@ onBeforeUnmount(() => {
                     </span>
                   </div>
 
+                  <!-- Cita de mensaje respondido -->
+                  <button
+                    v-if="msg.reply_to"
+                    type="button"
+                    @click.stop="irAMensajeOriginal(msg.reply_to.id)"
+                    class="w-full text-left mb-1.5 px-2.5 py-1.5 rounded-xl border-l-[3px] transition-opacity hover:opacity-90 cursor-pointer block"
+                    :style="
+                      msg.remitente_id === currentUid
+                        ? {
+                            backgroundColor: temaActual.quoteOnMineBg,
+                            borderLeftColor: temaActual.quoteOnMineBorder,
+                          }
+                        : {
+                            backgroundColor: temaActual.quoteOnOtherBg,
+                            borderLeftColor: temaActual.quoteOnOtherBorder,
+                          }
+                    "
+                    title="Ir al mensaje original"
+                  >
+                    <p
+                      class="text-[10px] font-bold truncate"
+                      :style="{
+                        color:
+                          msg.remitente_id === currentUid
+                            ? temaActual.quoteOnMineAuthor
+                            : temaActual.accent,
+                      }"
+                    >
+                      {{ msg.reply_to.remitente_nombre || 'Mensaje' }}
+                    </p>
+                    <p
+                      class="text-[11px] leading-snug line-clamp-2 opacity-85 break-words"
+                      :class="msg.remitente_id === currentUid ? '' : 'text-slate-600'"
+                    >
+                      {{ msg.reply_to.texto }}
+                    </p>
+                  </button>
+
                   <p class="text-[13px] leading-relaxed whitespace-pre-wrap break-words">{{ msg.texto }}</p>
 
                   <div
                     class="flex items-center justify-end gap-1 mt-1 text-[10px]"
-                    :class="msg.remitente_id === currentUid ? 'text-indigo-100/90' : 'text-slate-400'"
+                    :style="msg.remitente_id === currentUid ? { color: temaActual.bubbleMeta } : undefined"
+                    :class="msg.remitente_id === currentUid ? '' : 'text-slate-400'"
                   >
                     <span>{{ msg.hora_corta }}</span>
                     <template v-if="msg.remitente_id === currentUid && canalActual !== 'general'">
-                      <CheckCheck v-if="msg.leido" class="w-3 h-3 text-emerald-300" />
-                      <Check v-else class="w-3 h-3 text-indigo-200" />
+                      <CheckCheck
+                        v-if="msg.leido"
+                        class="w-3 h-3"
+                        :style="{ color: temaActual.bubbleCheckRead }"
+                      />
+                      <Check
+                        v-else
+                        class="w-3 h-3"
+                        :style="{ color: temaActual.bubbleCheckSent }"
+                      />
                     </template>
                   </div>
                 </div>
 
-                <!-- Botón eliminar (para master sobre mensajes entrantes) -->
-                <button
-                  v-if="msg.remitente_id !== currentUid && puedeEliminarMensaje(msg)"
-                  type="button"
-                  @click="borrarMensaje(msg)"
-                  :disabled="eliminandoMsgId === msg.id"
-                  class="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-all shrink-0"
-                  title="Eliminar mensaje"
+                <!-- Acciones (mensaje entrante: derecha) -->
+                <div
+                  v-if="msg.remitente_id !== currentUid"
+                  class="flex items-center gap-0.5 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0"
                 >
-                  <Loader2 v-if="eliminandoMsgId === msg.id" class="w-3.5 h-3.5 animate-spin" />
-                  <Trash2 v-else class="w-3.5 h-3.5" />
-                </button>
+                  <button
+                    type="button"
+                    @click="iniciarRespuesta(msg)"
+                    class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-white/90 transition-colors cursor-pointer"
+                    title="Responder"
+                  >
+                    <Reply class="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    @click="copiarTextoMensaje(msg)"
+                    class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-white/90 transition-colors cursor-pointer"
+                    title="Copiar texto"
+                  >
+                    <Check v-if="copiadoMsgId === msg.id" class="w-3.5 h-3.5 text-emerald-600" />
+                    <Copy v-else class="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    v-if="puedeEliminarMensaje(msg)"
+                    type="button"
+                    @click="borrarMensaje(msg)"
+                    :disabled="eliminandoMsgId === msg.id"
+                    class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                    title="Eliminar mensaje"
+                  >
+                    <Loader2 v-if="eliminandoMsgId === msg.id" class="w-3.5 h-3.5 animate-spin" />
+                    <Trash2 v-else class="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             </template>
           </template>
@@ -794,10 +1268,40 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <!-- Barra de vista previa "Respondiendo a..." -->
+        <div
+          v-if="respondiendoA"
+          class="px-3 sm:px-4 pt-2.5 pb-1 bg-white border-t border-slate-200 shrink-0"
+        >
+          <div
+            class="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border-l-[3px]"
+            :style="{
+              backgroundColor: temaActual.accentSoft,
+              borderLeftColor: temaActual.accent,
+            }"
+          >
+            <div class="min-w-0 flex-1">
+              <p class="text-[11px] font-bold truncate" :style="{ color: temaActual.accent }">
+                Respondiendo a {{ respondiendoA.remitente_id === currentUid ? 'ti mismo' : respondiendoA.remitente_nombre }}
+              </p>
+              <p class="text-xs text-slate-600 truncate mt-0.5">{{ respondiendoA.texto }}</p>
+            </div>
+            <button
+              type="button"
+              @click="respondiendoA = null"
+              class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-white/70 transition-colors cursor-pointer shrink-0"
+              title="Cancelar respuesta (Esc)"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
         <!-- Barra de envío -->
         <form
           @submit.prevent="enviar"
-          class="p-2.5 sm:p-3 bg-white border-t border-slate-200 flex items-end gap-2 shrink-0"
+          class="p-2.5 sm:p-3 bg-white flex items-end gap-2 shrink-0"
+          :class="respondiendoA ? '' : 'border-t border-slate-200'"
         >
           <textarea
             ref="inputMensajeRef"
@@ -807,16 +1311,19 @@ onBeforeUnmount(() => {
             @input="alEscribirTexto"
             @keydown="manejarTecla"
             :placeholder="
-              canalActual === 'general'
-                ? 'Escribe un mensaje para todo el equipo...'
-                : `Escribe un mensaje para ${contactoActivo?.nombre || 'el usuario'}...`
+              respondiendoA
+                ? `Responder a ${respondiendoA.remitente_id === currentUid ? 'tu mensaje' : respondiendoA.remitente_nombre}...`
+                : canalActual === 'general'
+                  ? 'Escribe un mensaje para todo el equipo...'
+                  : `Escribe un mensaje para ${contactoActivo?.nombre || 'el usuario'}...`
             "
-            class="flex-1 resize-none px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 max-h-28 leading-snug"
+            class="flex-1 resize-none px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300/60 focus:bg-white max-h-28 leading-snug"
           />
           <button
             type="submit"
             :disabled="enviando || !textoNuevo.trim()"
-            class="h-9 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 disabled:pointer-events-none shrink-0"
+            class="h-9 px-3.5 rounded-xl text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all hover:opacity-90 disabled:opacity-45 disabled:pointer-events-none shrink-0 cursor-pointer shadow-xs"
+            :style="{ backgroundColor: temaActual.buttonBg }"
           >
             <Loader2 v-if="enviando" class="w-3.5 h-3.5 animate-spin" />
             <Send v-else class="w-3.5 h-3.5" />
