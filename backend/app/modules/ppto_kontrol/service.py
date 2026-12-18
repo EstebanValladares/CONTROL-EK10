@@ -219,16 +219,27 @@ def _evaluar_tarjeta(
     id_tabulador: int,
 ) -> dict[str, Any] | None:
     id_wbs = tarjeta["id_wbs"]
-    r_all = session.post(
-        f"{ARYVE_BASE}/base/scco/PresupuestoKontroTarjetasAsignacion/GetBP/GetAll",
-        json={"parametros": {"IdWBSTarjeta": id_wbs}},
-        headers=_base_headers({"x-ek-page-id": "PptoKontrol"}),
-        timeout=20,
-    )
-    if r_all.status_code != 200:
+    r_all = None
+    for intento in range(2):
+        try:
+            r_all = session.post(
+                f"{ARYVE_BASE}/base/scco/PresupuestoKontroTarjetasAsignacion/GetBP/GetAll",
+                json={"parametros": {"IdWBSTarjeta": id_wbs}},
+                headers=_base_headers({"x-ek-page-id": "PptoKontrol"}),
+                timeout=(10, 20),
+            )
+            break
+        except requests.RequestException:
+            if intento == 1:
+                return None
+            time.sleep(0.3)
+    if r_all is None or r_all.status_code != 200:
         return None
 
-    rows = r_all.json() or []
+    try:
+        rows = r_all.json() or []
+    except ValueError:
+        return None
     if not rows:
         return None
 
@@ -261,16 +272,28 @@ def _evaluar_tarjeta(
                 "param4": id_tabulador,
                 "param6": 1,
             })
-            r_sum = session.get(
-                f"{ARYVE_BASE}/base/scco/PresupuestoKontroTarjetasAsignacion/Get/GetSuministros/{sum_param}",
-                headers=_base_headers({
-                    "x-ek-page-id": "PptoKontrol",
-                    "content-type": "application/json; charset=UTF-8",
-                }),
-                timeout=20,
-            )
-            if r_sum.status_code == 200:
-                sum_rows = r_sum.json() or []
+            r_sum = None
+            for intento in range(2):
+                try:
+                    r_sum = session.get(
+                        f"{ARYVE_BASE}/base/scco/PresupuestoKontroTarjetasAsignacion/Get/GetSuministros/{sum_param}",
+                        headers=_base_headers({
+                            "x-ek-page-id": "PptoKontrol",
+                            "content-type": "application/json; charset=UTF-8",
+                        }),
+                        timeout=(10, 20),
+                    )
+                    break
+                except requests.RequestException:
+                    if intento == 1:
+                        r_sum = None
+                    else:
+                        time.sleep(0.3)
+            if r_sum is not None and r_sum.status_code == 200:
+                try:
+                    sum_rows = r_sum.json() or []
+                except ValueError:
+                    sum_rows = []
                 total_suministros_fila = len(sum_rows)
                 for s in sum_rows:
                     sid = s.get("ID")
@@ -392,7 +415,10 @@ def escanear_ppto_kontrol_sync(
             futs = [pool.submit(_evaluar_tarjeta, session, t, id_tabulador) for t in tarjetas]
             for fut in as_completed(futs):
                 procesadas += 1
-                res = fut.result()
+                try:
+                    res = fut.result()
+                except Exception:
+                    res = None
                 if res is not None:
                     evaluadas.append(res)
                 if progress_cb and (procesadas % 5 == 0 or procesadas == total_tarjetas):
