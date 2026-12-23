@@ -289,6 +289,13 @@ def _upsert_usuarios_sqlite(registros: list[tuple[str, dict[str, Any]]]) -> int:
         for doc_id, p in registros
     ]
     with get_sqlite_conn() as conn:
+        # Eliminar filas duplicadas previas con mismo id_aryve pero distinto id (ej. id numérico legado)
+        pares_con_aryve = [(doc_id, str(p.get("id_aryve") or "").strip()) for doc_id, p in registros if str(p.get("id_aryve") or "").strip()]
+        if pares_con_aryve:
+            conn.executemany(
+                "DELETE FROM usuarios WHERE id_aryve = ? AND id != ?",
+                [(id_ary, doc_id) for doc_id, id_ary in pares_con_aryve],
+            )
         conn.executemany(
             """
             INSERT INTO usuarios (
@@ -322,8 +329,10 @@ def _leer_usuarios_sqlite() -> list[UsuarioOut]:
     init_sqlite_schema()
     with get_sqlite_conn() as conn:
         rows = conn.execute("SELECT * FROM usuarios").fetchall()
-    salida = [
-        UsuarioOut(
+    por_clave: dict[str, UsuarioOut] = {}
+    sin_aryve: list[UsuarioOut] = []
+    for r in rows:
+        item = UsuarioOut(
             id=r["id"],
             id_aryve=r["id_aryve"],
             clave=r["clave"],
@@ -339,8 +348,21 @@ def _leer_usuarios_sqlite() -> list[UsuarioOut]:
             activo=bool(r["activo"]),
             actualizado_en=r["actualizado_en"],
         )
-        for r in rows
-    ]
+        key = str(item.id_aryve or "").strip()
+        if not key:
+            sin_aryve.append(item)
+            continue
+        prev = por_clave.get(key)
+        if prev is None:
+            por_clave[key] = item
+        else:
+            # Preferir el registro con correo/clave real (no numérico) o más reciente
+            prev_score = (0 if prev.id.isdigit() else 1, prev.actualizado_en or "")
+            curr_score = (0 if item.id.isdigit() else 1, item.actualizado_en or "")
+            if curr_score >= prev_score:
+                por_clave[key] = item
+
+    salida = list(por_clave.values()) + sin_aryve
     salida.sort(key=lambda u: (0, int(u.id_aryve)) if u.id_aryve.isdigit() else (1, u.id_aryve))
     return salida
 

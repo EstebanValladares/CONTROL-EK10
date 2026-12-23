@@ -1,3 +1,4 @@
+"""Router FastAPI para Permisos de Proyecto / Obra."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Cookie, Header, HTTPException, Query
@@ -9,90 +10,63 @@ from app.modules.login.service import (
     get_user_aryve_credentials,
 )
 from app.modules.proyectos_gestion.service import (
-    depurar_permisos_proyectos,
-    desasignar_posiciones_proyecto,
-    listar_proyectos,
-    obtener_posiciones_proyecto,
+    asignar_permiso_proyecto_aryve,
+    listar_permisos_proyecto_aryve,
 )
 
 router = APIRouter(prefix="/proyectos-gestion", tags=["proyectos-gestion"])
 
 
-async def _creds_for_request(
-    authorization: str | None,
-    session_cookie: str | None,
-) -> tuple[str, str]:
+class AsignarPermisoPayload(BaseModel):
+    usuario_id: str = Field(..., min_length=1)
+    usuario_nombre: str = ""
+    posicion_clave: str = ""
+    posicion_nombre: str = ""
+    obra_id: int | None = None
+    id_proyecto: int | None = None
+    obra_clave: str = Field(..., min_length=1)
+    obra_nombre: str = ""
+
+
+@router.get("/permisos/lista")
+async def get_permisos_lista(
+    obra: str = Query(default=""),
+    id_proyecto: int | None = Query(default=None),
+    authorization: str | None = Header(default=None),
+    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+):
     uid = extract_uid_from_request(authorization, session_cookie)
-    return await get_user_aryve_credentials(uid)
-
-
-class DepurarPermisosPayload(BaseModel):
-    proyectos: list[str | int] = Field(default_factory=list)
-    usuarios_protegidos: list[str] = Field(default_factory=list)
-
-
-class DesasignarPosicionesPayload(BaseModel):
-    ids_posiciones: list[int] = Field(default_factory=list)
-
-
-@router.get("/proyectos")
-async def get_proyectos(
-    search: str = Query(default=""),
-    authorization: str | None = Header(default=None),
-    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
-):
-    aryve_user, aryve_pass = await _creds_for_request(authorization, session_cookie)
+    aryve_user, aryve_pass = await get_user_aryve_credentials(uid)
     try:
-        return {"items": await listar_proyectos(aryve_user, aryve_pass, search)}
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@router.get("/proyectos/{id_proyecto}/posiciones")
-async def get_posiciones_proyecto(
-    id_proyecto: int,
-    authorization: str | None = Header(default=None),
-    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
-):
-    aryve_user, aryve_pass = await _creds_for_request(authorization, session_cookie)
-    try:
-        return {"items": await obtener_posiciones_proyecto(aryve_user, aryve_pass, id_proyecto)}
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@router.post("/depurar-permisos")
-async def post_depurar_permisos(
-    payload: DepurarPermisosPayload,
-    authorization: str | None = Header(default=None),
-    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
-):
-    aryve_user, aryve_pass = await _creds_for_request(authorization, session_cookie)
-    try:
-        return await depurar_permisos_proyectos(
-            aryve_user,
-            aryve_pass,
-            proyectos=payload.proyectos,
-            usuarios_protegidos=payload.usuarios_protegidos,
+        return await listar_permisos_proyecto_aryve(
+            aryve_user=aryve_user,
+            aryve_pass=aryve_pass,
+            obra_clave=obra,
+            id_proyecto=id_proyecto,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("/proyectos/{id_proyecto}/desasignar")
-async def post_desasignar_posiciones(
-    id_proyecto: int,
-    payload: DesasignarPosicionesPayload,
+@router.post("/permisos/asignar")
+async def post_asignar_permiso(
+    payload: AsignarPermisoPayload,
     authorization: str | None = Header(default=None),
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ):
-    aryve_user, aryve_pass = await _creds_for_request(authorization, session_cookie)
+    uid = extract_uid_from_request(authorization, session_cookie)
+    aryve_user, aryve_pass = await get_user_aryve_credentials(uid)
     try:
-        return await desasignar_posiciones_proyecto(
-            aryve_user,
-            aryve_pass,
-            id_proyecto=id_proyecto,
-            ids_posiciones=payload.ids_posiciones,
+        return await asignar_permiso_proyecto_aryve(
+            aryve_user=aryve_user,
+            aryve_pass=aryve_pass,
+            usuario_id=payload.usuario_id,
+            usuario_nombre=payload.usuario_nombre,
+            posicion_clave=payload.posicion_clave,
+            posicion_nombre=payload.posicion_nombre,
+            obra_id=payload.obra_id,
+            id_proyecto=payload.id_proyecto,
+            obra_clave=payload.obra_clave,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -2,11 +2,30 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-title" content="EK10" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192-v2.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon-v2.png" />
     <title>EK10</title>
   </head>
   <body class="bg-white text-slate-900 antialiased">
-    <div id="app"></div>
+    <div id="app">
+      <div style="min-height:100dvh;background:#000;display:flex;align-items:center;justify-content:center;">
+        <img src="/icons/icon-192-v2.png" alt="EK10" style="width:96px;height:96px;object-fit:contain;" />
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/sw.js').catch(() => {})
+        })
+      }
+    </script>
   </body>
 </html>

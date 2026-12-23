@@ -33,6 +33,56 @@ async def _get_posicion_id(api: AryveHttpSession) -> int:
     return pos_id
 
 
+_HEAVY_KEYS = {
+    "SuministrosList",
+    "SuministrosJ",
+    "ImpuestosRetenidosList",
+    "ImpuestosTrasladadosList",
+    "RetencionesAmortizacionesList",
+    "CofiguracionList",
+    "ObrasList",
+    "ClasificadoresList",
+    "TiposWBSList",
+    "ConfigPptalList",
+    "ContratistasList",
+    "Roles",
+    "Niveles",
+    "NivelesJ",
+    "Companias",
+    "CompaniasJ",
+    "Clasificadores",
+    "Delegados",
+    "Grupos",
+    "Dispositivos",
+    "Codigos",
+    "Foto",
+    "Imagen",
+    "_desincronizado",
+    "_parent",
+}
+
+
+def _compactar_json(obj: Any) -> Any:
+    """Elimina nulls y listas pesadas para no exceder MaxJsonLength en ASP.NET."""
+    if isinstance(obj, list):
+        return [_compactar_json(x) for x in obj]
+    if isinstance(obj, dict):
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            if v is None or k in _HEAVY_KEYS:
+                continue
+            out[k] = _compactar_json(v)
+        return out
+    return obj
+
+
+def _compactar_entidad_simple(ent: Any, extra_keys: tuple[str, ...] = ()) -> dict[str, Any] | None:
+    if not isinstance(ent, dict) or not ent.get("ID"):
+        return None
+    keep = ("ID", "Clave", "Nombre", "NombreCompleto", "RFC", "Rfc", "CondicionesPago", *extra_keys)
+    return {k: ent[k] for k in keep if ent.get(k) is not None}
+
+
 def _limpiar_cc(cc: Any) -> Any:
     if isinstance(cc, dict):
         for k in ("ObrasList", "ClasificadoresList", "TiposWBSList", "ConfigPptalList"):
@@ -400,7 +450,13 @@ async def crear_orden_compra_desde_requisiciones(
 
     async with AryveHttpSession(aryve_user=aryve_user, aryve_pass=aryve_pass) as api:
         fecha_iso = _normalizar_fecha_iso(fecha)
-        cc_clean = _limpiar_cc(copy.deepcopy(centro_costo))
+        cc_from_det = None
+        for item in detalles_seleccionados:
+            raw = item.get("_raw") if isinstance(item.get("_raw"), dict) else item
+            if isinstance(raw.get("CentroCosto"), dict) and raw["CentroCosto"].get("ID") == centro_costo.get("ID"):
+                cc_from_det = raw["CentroCosto"]
+                break
+        cc_clean = _limpiar_cc(copy.deepcopy(cc_from_det or centro_costo))
 
         oc_detalles: list[dict[str, Any]] = []
         for idx, item in enumerate(detalles_seleccionados, start=1):
@@ -427,6 +483,24 @@ async def crear_orden_compra_desde_requisiciones(
             _limpiar_detalle(det)
             oc_detalles.append(det)
 
+        comp_obj = _compactar_entidad_simple(compania)
+        prov_obj = _compactar_entidad_simple(proveedor)
+        sol_obj = _compactar_entidad_simple(solicitante)
+        tp_obj = _compactar_entidad_simple(tipo_proceso)
+        lab_obj = _compactar_entidad_simple(lab) or {"ID": 2, "Clave": "LAB-0001", "Nombre": "OBRA"}
+        prio_obj = _compactar_entidad_simple(prioridad) or _PRIORIDADES_DEFAULT[1]
+        mon_obj = _compactar_entidad_simple(moneda_base, ("MoneySymbol",)) or {
+            "ID": 1,
+            "Clave": "MXN",
+            "Nombre": "1 MXP",
+        }
+        cont_obj = (
+            _compactar_entidad_simple(contratacion, ("IdContratista", "ContratistaClave", "ContratistaNombre"))
+            if comercializadora
+            else None
+        )
+        cc_obj = _compactar_json(cc_clean)
+
         payload: dict[str, Any] = {
             "ID": -1,
             "IsREQExistente": None,
@@ -436,14 +510,29 @@ async def crear_orden_compra_desde_requisiciones(
             "TipoOrigen": None,
             "TipoCambio": float(tipo_cambio or 1.0),
             "FechaTipoCambio": fecha_iso,
-            "LAB": lab or {"ID": 2, "Clave": "LAB-0001", "Nombre": "OBRA"},
-            "Solicitante": solicitante,
-            "Prioridad": prioridad or _PRIORIDADES_DEFAULT[1],
-            "TipoProceso": tipo_proceso,
-            "CentroCosto": cc_clean,
-            "Compania": compania,
-            "Proveedor": proveedor,
-            "MonedaBase": moneda_base or {"ID": 1, "Clave": "MXN", "Nombre": "1 MXP"},
+            "IdLAB": lab_obj.get("ID") if lab_obj else None,
+            "LAB": lab_obj,
+            "IdSolicitante": sol_obj.get("ID") if sol_obj else None,
+            "Solicitante": sol_obj,
+            "IdPrioridad": prio_obj.get("ID") if prio_obj else None,
+            "Prioridad": prio_obj,
+            "IdTipoProceso": tp_obj.get("ID") if tp_obj else None,
+            "TipoProceso": tp_obj,
+            "IdCentroCosto": cc_obj.get("ID") if isinstance(cc_obj, dict) else None,
+            "CentroCosto": cc_obj,
+            "IdCompania": comp_obj.get("ID") if comp_obj else None,
+            "Compania": comp_obj,
+            "IdProveedor": prov_obj.get("ID") if prov_obj else None,
+            "Proveedor": prov_obj,
+            "IdMonedaBase": mon_obj.get("ID") if mon_obj else None,
+            "MonedaBase": mon_obj,
+            "IdContratacion": cont_obj.get("ID") if cont_obj else None,
+            "Contratacion": cont_obj,
+            "Comercializadora": bool(comercializadora),
+            "IdEstatus": 13,
+            "Estatus": {"ID": 13, "Clave": "A", "Nombre": "Activo"},
+            "Estado": 1,
+            "Version": "0",
             "Importe": 0,
             "RetencionesAmortizaciones": 0,
             "SubTotal": 0,
@@ -458,12 +547,26 @@ async def crear_orden_compra_desde_requisiciones(
             "ImpuestosRetenidosBase": 0,
             "TotalBase": 0,
             "DescuentosBase": 0,
-            "Contratacion": contratacion if comercializadora else None,
-            "Comercializadora": bool(comercializadora),
-            "OCDetalles": oc_detalles,
+            "OCDetalles": [_compactar_json(d) for d in oc_detalles],
         }
+        payload = _compactar_json(payload)
 
-        resp = await api.put_json("base/soc/OrdenesDeCompra/Get/SaveOCMedianteREQs", payload)
+        assert api.client is not None
+        url_save = f"{api.client.base_url}base/soc/OrdenesDeCompra/Get/SaveOCMedianteREQs"
+        try:
+            resp = await api.put_json("base/soc/OrdenesDeCompra/Get/SaveOCMedianteREQs", payload)
+        except RuntimeError as exc:
+            msg_err = str(exc)
+            if "<!DOCTYPE html>" in msg_err or "<html" in msg_err:
+                # Extraer detalle limpio del HTML de ASP.NET si es 500
+                titulo = re.search(r"<title>(.*?)</title>", msg_err, re.I | re.S)
+                stack = re.search(r"<!--\s*(\[NullReferenceException.*?)\s*-->", msg_err, re.S)
+                detalle = titulo.group(1).strip() if titulo else msg_err[:300]
+                if stack:
+                    lineas_st = [l.strip() for l in stack.group(1).splitlines() if l.strip()][:5]
+                    detalle = f"{detalle} ({' | '.join(lineas_st)})"
+                raise RuntimeError(f"Aryve SaveOCMedianteREQs: {detalle}") from exc
+            raise
 
         # Si Aryve devuelve Estado == 3 (precarga de insumos), consolidamos con SaveOC para guardar en la nube
         if isinstance(resp, dict) and resp.get("Estado") == 3 and isinstance(resp.get("Item"), dict):

@@ -27,82 +27,43 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
   return data as T
 }
 
-export interface ProyectoItem {
-  ID: number
-  Clave: string
-  Nombre: string
-  Observaciones?: string
-}
-
-export interface PosicionProyectoItem {
-  id: number
-  id_posicion: number
-  id_proyecto: number
+export interface AsignarPermisoPayload {
+  usuario_id: string
+  usuario_nombre: string
   posicion_clave: string
   posicion_nombre: string
-  usuario_nombre: string
-  cantidad_permisos_procesos: number
-  cantidad_procesos: number
+  obra_id: number | null
+  id_proyecto: number | null
+  obra_clave: string
+  obra_nombre: string
 }
 
-export interface DepurarPermisosResp {
-  ok: boolean
-  resumen: {
-    proyectos_procesados: number
-    depurados: number
-    protegidos: number
-    ya_en_no: number
-    errores: number
-  }
-  proyectos: Array<{
-    id_proyecto?: number
-    clave?: string
-    nombre?: string
-    referencia?: string
-    encontrado: boolean
-    error?: string
-    usuarios: Array<{
-      id_posicion: number
-      usuario: string
-      estado: 'depurado' | 'protegido' | 'ya_en_no' | 'error'
-      detalle: string
-    }>
-  }>
-}
-
-export function fetchProyectos(search = ''): Promise<{ items: ProyectoItem[] }> {
-  return requestJson<{ items: ProyectoItem[] }>(
-    `/proyectos-gestion/proyectos?search=${encodeURIComponent(search)}`,
-  )
-}
-
-export function fetchPosicionesProyecto(
-  idProyecto: number,
-): Promise<{ items: PosicionProyectoItem[] }> {
-  return requestJson<{ items: PosicionProyectoItem[] }>(
-    `/proyectos-gestion/proyectos/${idProyecto}/posiciones`,
-  )
-}
-
-export function depurarPermisosProyectos(payload: {
-  proyectos: Array<string | number>
-  usuarios_protegidos: string[]
-}): Promise<DepurarPermisosResp> {
-  return requestJson<DepurarPermisosResp>('/proyectos-gestion/depurar-permisos', {
+export function asignarPermisoProyecto(
+  payload: AsignarPermisoPayload,
+): Promise<{ ok: boolean; ya_existia?: boolean; mensaje: string }> {
+  return requestJson('/proyectos-gestion/permisos/asignar', {
     method: 'POST',
     body: JSON.stringify(payload),
   })
 }
 
-export function desasignarPosicionesProyecto(
-  idProyecto: number,
-  idsPosiciones: number[],
-): Promise<{ ok: boolean; removidos: number; mensaje: string }> {
-  return requestJson<{ ok: boolean; removidos: number; mensaje: string }>(
-    `/proyectos-gestion/proyectos/${idProyecto}/desasignar`,
-    {
-      method: 'POST',
-      body: JSON.stringify({ ids_posiciones: idsPosiciones }),
-    },
-  )
+export interface PermisoProyectoItem {
+  id_pp: number | null
+  id_posicion: number
+  clave_posicion: string
+  nombre_posicion: string
+  usuario_id: number | null
+  usuario_nombre: string
+  editar: boolean
+  vista: boolean
+}
+
+export function listarPermisosProyecto(
+  obra: string,
+  idProyecto?: number | null,
+): Promise<{ ok: boolean; id_proyecto: number | null; total?: number; items: PermisoProyectoItem[]; mensaje?: string }> {
+  const params = new URLSearchParams()
+  if (obra.trim()) params.set('obra', obra.trim())
+  if (idProyecto) params.set('id_proyecto', String(idProyecto))
+  return requestJson(`/proyectos-gestion/permisos/lista?${params.toString()}`)
 }

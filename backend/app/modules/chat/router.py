@@ -8,10 +8,12 @@ from app.modules.chat.service import (
     eliminar_conversacion_sync,
     eliminar_mensaje_sync,
     enviar_mensaje_sync,
+    guardar_tema_usuario_sync,
     marcar_offline_sync,
     obtener_escribiendo_canal_sync,
     obtener_mensajes_sync,
     obtener_resumen_no_leidos_sync,
+    obtener_tema_usuario_sync,
     obtener_usuarios_y_canales_sync,
     registrar_escribiendo_sync,
     registrar_presencia_sync,
@@ -26,6 +28,9 @@ class EnviarMensajeRequest(BaseModel):
     texto: str = Field(..., min_length=1, max_length=2000)
     destinatario_id: str = Field(default="", max_length=120)
     destinatario_nombre: str = Field(default="", max_length=160)
+    reply_to_id: int | None = Field(default=None, ge=1)
+    reply_to_nombre: str = Field(default="", max_length=160)
+    reply_to_texto: str = Field(default="", max_length=300)
 
 
 class EliminarChatRequest(BaseModel):
@@ -36,6 +41,10 @@ class EscribiendoRequest(BaseModel):
     canal: str = Field(default="general", max_length=120)
     activo: bool = True
     destinatario_id: str = Field(default="", max_length=120)
+
+
+class TemaChatRequest(BaseModel):
+    tema_id: str = Field(..., min_length=1, max_length=40)
 
 
 def _require_session_user(
@@ -143,6 +152,9 @@ async def post_enviar_mensaje(
         body.texto,
         body.destinatario_id,
         body.destinatario_nombre,
+        body.reply_to_id,
+        body.reply_to_nombre,
+        body.reply_to_texto,
     )
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error") or "Error enviando mensaje.")
@@ -172,4 +184,26 @@ async def post_eliminar_chat(
     res = await asyncio.to_thread(eliminar_conversacion_sync, body.canal, u["uid"], u["rol"])
     if not res.get("ok"):
         raise HTTPException(status_code=403, detail=res.get("error") or "No se pudo eliminar el chat.")
+    return res
+
+
+@router.get("/tema")
+async def get_tema_chat(
+    authorization: str | None = Header(default=None),
+    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+) -> dict[str, Any]:
+    u = _require_session_user(authorization, session_cookie)
+    return await asyncio.to_thread(obtener_tema_usuario_sync, u["uid"])
+
+
+@router.put("/tema")
+async def put_tema_chat(
+    body: TemaChatRequest,
+    authorization: str | None = Header(default=None),
+    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+) -> dict[str, Any]:
+    u = _require_session_user(authorization, session_cookie)
+    res = await asyncio.to_thread(guardar_tema_usuario_sync, u["uid"], body.tema_id)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Tema inválido.")
     return res

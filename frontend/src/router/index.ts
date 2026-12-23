@@ -28,7 +28,7 @@ const router = createRouter({
       path: '/proveedores',
       name: 'proveedores',
       meta: { title: 'Proveedores', folder: 'proveedores' },
-      component: () => import('@/views/ModulePlaceholderView.vue'),
+      component: () => import('@/modules/proveedores/views/ProveedoresView.vue'),
     },
     {
       path: '/obras',
@@ -47,6 +47,18 @@ const router = createRouter({
       name: 'orden_compra',
       meta: { title: 'Órdenes de Compra', folder: 'orden_compra' },
       component: () => import('@/modules/orden_compra/views/OrdenCompraView.vue'),
+    },
+    {
+      path: '/puffy',
+      name: 'puffy',
+      meta: { title: 'Puffy Asistente', folder: 'puffy' },
+      component: () => import('@/modules/puffy/views/PuffyView.vue'),
+    },
+    {
+      path: '/ppto-kontrol',
+      name: 'ppto_kontrol',
+      meta: { title: 'Auditoría PptoKontrol', folder: 'ppto_kontrol' },
+      component: () => import('@/modules/ppto_kontrol/views/PptoKontrolView.vue'),
     },
     {
       path: '/dashboard',

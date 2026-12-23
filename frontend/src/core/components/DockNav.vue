@@ -3,10 +3,12 @@ import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeftRight,
+  Bot,
   Building2,
   FolderGit2,
   FolderKanban,
   HardHat,
+  ShieldAlert,
   ShoppingCart,
   Users,
 } from 'lucide-vue-next'
@@ -30,6 +32,8 @@ const items: DockItem[] = [
   { id: 'obras', nombre: 'Obras', routeName: 'obras', tileClass: 'tile-obras', icon: HardHat },
   { id: 'ek9_ek10', nombre: 'EK9 - EK10', routeName: 'ek9_ek10', tileClass: 'tile-ek9_ek10', icon: ArrowLeftRight },
   { id: 'orden_compra', nombre: 'Órdenes de Compra', routeName: 'orden_compra', tileClass: 'tile-orden_compra', icon: ShoppingCart },
+  { id: 'ppto_kontrol', nombre: 'PptoKontrol', routeName: 'ppto_kontrol', tileClass: 'tile-ppto_kontrol', icon: ShieldAlert },
+  { id: 'puffy', nombre: 'Puffy', routeName: 'puffy', tileClass: 'tile-puffy', icon: Bot },
 ]
 
 function goTo(item: DockItem) {
@@ -194,5 +198,27 @@ function goTo(item: DockItem) {
   color: #4338ca;
   border-color: #a5b4fc;
   box-shadow: 0 4px 12px rgba(79, 70, 229, 0.16);
+}
+.tile-puffy {
+  background-color: #f5f3ff;
+  color: #7c3aed;
+}
+.tile-puffy:hover,
+.tile-puffy.is-active {
+  background-color: #ede9fe;
+  color: #6d28d9;
+  border-color: #c4b5fd;
+  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.16);
+}
+.tile-ppto_kontrol {
+  background-color: #fff1f2;
+  color: #e11d48;
+}
+.tile-ppto_kontrol:hover,
+.tile-ppto_kontrol.is-active {
+  background-color: #ffe4e6;
+  color: #be123c;
+  border-color: #fda4af;
+  box-shadow: 0 4px 12px rgba(225, 29, 72, 0.16);
 }
 </style>

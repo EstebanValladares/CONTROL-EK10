@@ -1,1 +1,1 @@
-"""Módulo de Gestión y Depuración de Proyectos (100% HTTP directo contra Aryve)."""
+"""Módulo de Gestión de Proyectos y Permisos (HTTP directo contra Aryve)."""

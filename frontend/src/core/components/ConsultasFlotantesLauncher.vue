@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { FileText, Layers, Map, Maximize2, Minimize2, Sparkles, TrendingUp, X } from 'lucide-vue-next'
-import ChatEquipoPanel from '../../modules/chat/components/ChatEquipoPanel.vue'
+import { FileText, GripHorizontal, Layers, Map, Maximize2, MessageCircle, Minimize2, Minus, Sparkles, TrendingUp, X } from 'lucide-vue-next'
+import ChatEquipoPanel, { type ChatBurbujaPayload } from '../../modules/chat/components/ChatEquipoPanel.vue'
 import { fetchChatResumen, postChatPresencia } from '../../modules/chat/api'
 import { useAuthStore } from '../../modules/login/store'
 import EscalatoriasPanel from '../../modules/escalatorias/components/EscalatoriasPanel.vue'
@@ -28,6 +28,150 @@ const authStore = useAuthStore()
 const chatNoLeidos = ref(0)
 const chatEnLinea = ref(0)
 let chatResumenTimer: number | null = null
+
+// ── Modo Burbuja Flotante (estilo Messenger) ──
+const chatBurbujaActiva = ref(false)
+const chatBurbujaAbierta = ref(false)
+const chatCanalActual = ref('general')
+const chatBurbujaMeta = ref<ChatBurbujaPayload>({
+  canal: 'general',
+  titulo: 'Chat de Equipo',
+  iniciales: '#',
+  enLinea: true,
+  accent: '#4f46e5',
+  accentSoft: '#e0e7ff',
+})
+
+const BUBBLE_SIZE = 56
+const MINI_W = 368
+const MINI_H = 500
+
+const bubblePos = ref({ x: 24, y: 120 })
+const miniPos = ref({ x: 24, y: 80 })
+const bubbleRef = ref<HTMLElement | null>(null)
+const miniChatRef = ref<HTMLElement | null>(null)
+
+let dragTarget: 'bubble' | 'mini' | null = null
+let dragStartX = 0
+let dragStartY = 0
+let dragOriginX = 0
+let dragOriginY = 0
+let dragMoved = false
+
+function clampPos(x: number, y: number, w: number, h: number) {
+  const maxX = Math.max(12, window.innerWidth - w - 12)
+  const maxY = Math.max(12, window.innerHeight - h - 12)
+  return {
+    x: Math.min(Math.max(12, x), maxX),
+    y: Math.min(Math.max(12, y), maxY),
+  }
+}
+
+function initDefaultPositions() {
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  bubblePos.value = clampPos(vw - BUBBLE_SIZE - 24, vh - BUBBLE_SIZE - 90, BUBBLE_SIZE, BUBBLE_SIZE)
+  miniPos.value = clampPos(vw - MINI_W - 24, vh - MINI_H - 24, MINI_W, MINI_H)
+}
+
+function posicionarMiniCercaDeBurbuja() {
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const w = Math.min(MINI_W, vw - 24)
+  const h = Math.min(MINI_H, vh - 24)
+  if (vw < 640) {
+    miniPos.value = clampPos((vw - w) / 2, (vh - h) / 2, w, h)
+    return
+  }
+  // Abrir a la izquierda o derecha de la burbuja según de qué lado esté
+  const prefX =
+    bubblePos.value.x > vw / 2
+      ? bubblePos.value.x - w - 14
+      : bubblePos.value.x + BUBBLE_SIZE + 14
+  const prefY = bubblePos.value.y - h / 2 + BUBBLE_SIZE / 2
+  miniPos.value = clampPos(prefX, prefY, w, h)
+}
+
+function iniciarArrastre(tipo: 'bubble' | 'mini', ev: PointerEvent) {
+  if (ev.button !== 0 && ev.pointerType === 'mouse') return
+  dragTarget = tipo
+  dragMoved = false
+  dragStartX = ev.clientX
+  dragStartY = ev.clientY
+  const cur = tipo === 'bubble' ? bubblePos.value : miniPos.value
+  dragOriginX = cur.x
+  dragOriginY = cur.y
+  window.addEventListener('pointermove', alMoverArrastre)
+  window.addEventListener('pointerup', alSoltarArrastre)
+}
+
+function alMoverArrastre(ev: PointerEvent) {
+  if (!dragTarget) return
+  const dx = ev.clientX - dragStartX
+  const dy = ev.clientY - dragStartY
+  if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
+    dragMoved = true
+  }
+  if (!dragMoved) return
+  if (dragTarget === 'bubble') {
+    bubblePos.value = clampPos(dragOriginX + dx, dragOriginY + dy, BUBBLE_SIZE, BUBBLE_SIZE)
+  } else {
+    const w = Math.min(MINI_W, window.innerWidth - 24)
+    const h = Math.min(MINI_H, window.innerHeight - 24)
+    miniPos.value = clampPos(dragOriginX + dx, dragOriginY + dy, w, h)
+  }
+}
+
+function alSoltarArrastre() {
+  const fueBurbuja = dragTarget === 'bubble'
+  const seMovio = dragMoved
+  dragTarget = null
+  dragMoved = false
+  window.removeEventListener('pointermove', alMoverArrastre)
+  window.removeEventListener('pointerup', alSoltarArrastre)
+  if (fueBurbuja && !seMovio) {
+    if (!chatBurbujaAbierta.value) {
+      posicionarMiniCercaDeBurbuja()
+    }
+    chatBurbujaAbierta.value = !chatBurbujaAbierta.value
+  }
+}
+
+function pasarAChatBurbuja(payload: ChatBurbujaPayload) {
+  chatBurbujaMeta.value = payload
+  chatCanalActual.value = payload.canal
+  consultaActiva.value = null
+  maximizada.value = false
+  if (!chatBurbujaActiva.value) {
+    initDefaultPositions()
+  }
+  chatBurbujaActiva.value = true
+  chatBurbujaAbierta.value = false
+}
+
+function expandirBurbujaAModal() {
+  chatBurbujaAbierta.value = false
+  chatBurbujaActiva.value = false
+  consultaActiva.value = catalogo[0]!
+}
+
+function cerrarChatBurbuja() {
+  chatBurbujaAbierta.value = false
+  chatBurbujaActiva.value = false
+}
+
+function alCambiarCanalFlotante(payload: ChatBurbujaPayload) {
+  chatBurbujaMeta.value = payload
+  chatCanalActual.value = payload.canal
+}
+
+function alRedimensionarVentana() {
+  if (!chatBurbujaActiva.value) return
+  bubblePos.value = clampPos(bubblePos.value.x, bubblePos.value.y, BUBBLE_SIZE, BUBBLE_SIZE)
+  const w = Math.min(MINI_W, window.innerWidth - 24)
+  const h = Math.min(MINI_H, window.innerHeight - 24)
+  miniPos.value = clampPos(miniPos.value.x, miniPos.value.y, w, h)
+}
 
 const chatBadgeTexto = computed(() => {
   if (chatNoLeidos.value > 0) {
@@ -104,8 +248,18 @@ function toggleMenu(event: Event) {
 }
 
 function abrirConsulta(item: ConsultaItem) {
-  consultaActiva.value = item
   menuAbierto.value = false
+  if (item.id === 'CHAT') {
+    // Si ya está en modo burbuja, abrir la mini ventana flotante arrastrable
+    if (chatBurbujaActiva.value) {
+      if (!chatBurbujaAbierta.value) {
+        posicionarMiniCercaDeBurbuja()
+      }
+      chatBurbujaAbierta.value = true
+      return
+    }
+  }
+  consultaActiva.value = item
 }
 
 function cerrarConsulta() {
@@ -120,8 +274,22 @@ function handleDocClick(e: MouseEvent) {
   menuAbierto.value = false
 }
 
+function handleOutsideMiniChat(e: PointerEvent) {
+  if (!chatBurbujaActiva.value || !chatBurbujaAbierta.value) return
+  const target = e.target as HTMLElement | null
+  if (!target) return
+  if (miniChatRef.value?.contains(target)) return
+  if (bubbleRef.value?.contains(target)) return
+  if (target.closest('[data-chat-context-menu]')) return
+  chatBurbujaAbierta.value = false
+}
+
 function handleKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
+    if (chatBurbujaActiva.value && chatBurbujaAbierta.value) {
+      chatBurbujaAbierta.value = false
+      return
+    }
     if (consultaActiva.value) cerrarConsulta()
     else if (menuAbierto.value) menuAbierto.value = false
   }
@@ -140,8 +308,11 @@ watch(
 )
 
 onMounted(() => {
+  initDefaultPositions()
   document.addEventListener('click', handleDocClick)
+  document.addEventListener('pointerdown', handleOutsideMiniChat)
   document.addEventListener('keydown', handleKeydown)
+  window.addEventListener('resize', alRedimensionarVentana)
   if (authStore.isAuthenticated) {
     void refreshChatResumen(true)
   }
@@ -154,7 +325,11 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocClick)
+  document.removeEventListener('pointerdown', handleOutsideMiniChat)
   document.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('resize', alRedimensionarVentana)
+  window.removeEventListener('pointermove', alMoverArrastre)
+  window.removeEventListener('pointerup', alSoltarArrastre)
   document.title = 'EK10'
   if (chatResumenTimer !== null) {
     window.clearInterval(chatResumenTimer)
@@ -368,7 +543,10 @@ onBeforeUnmount(() => {
             >
               <ChatEquipoPanel
                 v-if="consultaActiva.id === 'CHAT'"
+                :canal-inicial="chatCanalActual"
                 @actualizado="refreshChatResumen(false)"
+                @minimizar-burbuja="pasarAChatBurbuja"
+                @cambio-canal="alCambiarCanalFlotante"
               />
               <MapeoLotesPanel v-else-if="consultaActiva.id === 'MAPEO'" />
               <EscalatoriasPanel v-else-if="consultaActiva.id === 'ESCALATORIAS'" />
@@ -381,6 +559,129 @@ onBeforeUnmount(() => {
                 </div>
               </template>
             </div>
+          </div>
+        </div>
+      </Transition>
+
+      <!-- Burbuja flotante estilo Messenger (arrastrable libremente, sin bloquear la pantalla) -->
+      <div
+        v-if="chatBurbujaActiva"
+        ref="bubbleRef"
+        class="fixed z-[90] select-none touch-none group"
+        :style="{ left: `${bubblePos.x}px`, top: `${bubblePos.y}px` }"
+      >
+        <button
+          type="button"
+          @pointerdown="iniciarArrastre('bubble', $event)"
+          class="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full shadow-[0_10px_28px_rgba(15,23,42,0.28)] border-2 border-white flex items-center justify-center text-white font-bold text-sm sm:text-base cursor-grab active:cursor-grabbing hover:scale-105 active:scale-95 transition-transform"
+          :style="{ backgroundColor: chatBurbujaMeta.accent }"
+          :title="`${chatBurbujaMeta.titulo} · Arrastra para mover o haz clic para abrir`"
+        >
+          <Sparkles v-if="chatBurbujaMeta.iniciales === '#'" :size="20" />
+          <span v-else>{{ chatBurbujaMeta.iniciales }}</span>
+
+          <!-- Mini ícono de chat en esquina inferior derecha (estilo Messenger) -->
+          <span
+            class="absolute -bottom-0.5 -right-0.5 w-4.5 h-4.5 sm:w-5 sm:h-5 rounded-full bg-white flex items-center justify-center shadow-sm ring-1 ring-slate-200"
+            :style="{ color: chatBurbujaMeta.accent }"
+          >
+            <MessageCircle :size="11" :stroke-width="2.5" />
+          </span>
+
+          <!-- Badge de mensajes no leídos -->
+          <span
+            v-if="chatNoLeidos > 0"
+            class="absolute -top-1 -right-1 min-w-[18px] h-[18px] sm:min-w-[20px] sm:h-[20px] px-1 rounded-full bg-emerald-500 text-white text-[10px] font-extrabold flex items-center justify-center ring-2 ring-white shadow-sm"
+          >
+            {{ chatNoLeidos > 99 ? '99+' : chatNoLeidos }}
+          </span>
+        </button>
+
+        <!-- Botón discreto para cerrar la burbuja -->
+        <button
+          type="button"
+          @click.stop="cerrarChatBurbuja"
+          class="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-slate-800/90 hover:bg-rose-600 text-white flex items-center justify-center shadow-sm transition-all cursor-pointer"
+          title="Quitar burbuja"
+        >
+          <X :size="11" />
+        </button>
+      </div>
+
+      <!-- Mini ventana de chat flotante y arrastrable (sin backdrop, no bloquea el fondo) -->
+      <Transition
+        enter-active-class="transition duration-150 ease-out"
+        enter-from-class="opacity-0 scale-95"
+        enter-to-class="opacity-100 scale-100"
+        leave-active-class="transition duration-120 ease-in"
+        leave-from-class="opacity-100 scale-100"
+        leave-to-class="opacity-0 scale-95"
+      >
+        <div
+          v-if="chatBurbujaActiva && chatBurbujaAbierta"
+          ref="miniChatRef"
+          class="fixed z-[95] flex flex-col bg-white border border-slate-200/90 rounded-2xl shadow-[0_20px_55px_rgba(15,23,42,0.22)] overflow-hidden"
+          :style="{
+            left: `${miniPos.x}px`,
+            top: `${miniPos.y}px`,
+            width: `min(${MINI_W}px, calc(100vw - 24px))`,
+            height: `min(${MINI_H}px, calc(100dvh - 24px))`,
+          }"
+        >
+          <!-- Barra superior arrastrable -->
+          <div
+            @pointerdown="iniciarArrastre('mini', $event)"
+            class="shrink-0 px-3 py-2 bg-slate-50/90 border-b border-slate-200/80 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing select-none touch-none"
+          >
+            <div class="flex items-center gap-2 min-w-0">
+              <div
+                class="w-6 h-6 rounded-lg text-white flex items-center justify-center shrink-0"
+                :style="{ backgroundColor: chatBurbujaMeta.accent }"
+              >
+                <Sparkles :size="13" />
+              </div>
+              <span class="text-xs font-bold text-slate-800 truncate">
+                Chat flotante
+              </span>
+              <GripHorizontal :size="14" class="text-slate-400 shrink-0" />
+            </div>
+
+            <div class="flex items-center gap-0.5 shrink-0" @pointerdown.stop>
+              <button
+                type="button"
+                @click="chatBurbujaAbierta = false"
+                class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors cursor-pointer"
+                title="Minimizar a burbuja"
+              >
+                <Minus :size="14" />
+              </button>
+              <button
+                type="button"
+                @click="expandirBurbujaAModal"
+                class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors cursor-pointer"
+                title="Abrir en ventana grande"
+              >
+                <Maximize2 :size="13" />
+              </button>
+              <button
+                type="button"
+                @click="cerrarChatBurbuja"
+                class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                title="Cerrar chat flotante"
+              >
+                <X :size="14" />
+              </button>
+            </div>
+          </div>
+
+          <!-- Contenido del mini chat -->
+          <div class="flex-1 min-h-0 overflow-hidden">
+            <ChatEquipoPanel
+              :modo-flotante="true"
+              :canal-inicial="chatCanalActual"
+              @actualizado="refreshChatResumen(false)"
+              @cambio-canal="alCambiarCanalFlotante"
+            />
           </div>
         </div>
       </Transition>

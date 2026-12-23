@@ -3,10 +3,12 @@ import asyncio
 import base64
 import json
 import re
+import threading
 import time
 import unicodedata
 import urllib.parse
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 import httpx
@@ -68,6 +70,10 @@ def inferir_area_por_puesto(puesto_nombre: str) -> tuple[str, str]:
 
 
 _PLANTILLA_PUESTO_CACHE: dict[str, dict[str, Any]] = {}
+_PLANTILLA_CACHE_MAX = 150
+_PLANTILLA_CACHE_PATH = Path(__file__).resolve().parents[4] / "data" / "usuarios" / "plantillas_puesto_cache.json"
+_PLANTILLA_DISK_LOADED = False
+_PLANTILLA_DISK_LOCK = threading.Lock()
 _FALLBACK_FAMILIA_PUESTO: tuple[tuple[str, str], ...] = (
     ("ASESOR DE VENT", "ASESOR DE VENTA"),
     ("BROKER", "BROKER QUERETARO"),
@@ -82,21 +88,66 @@ _FALLBACK_FAMILIA_PUESTO: tuple[tuple[str, str], ...] = (
 )
 
 
+def _cargar_cache_disco_plantillas() -> None:
+    global _PLANTILLA_DISK_LOADED
+    if _PLANTILLA_DISK_LOADED:
+        return
+    with _PLANTILLA_DISK_LOCK:
+        if _PLANTILLA_DISK_LOADED:
+            return
+        _PLANTILLA_DISK_LOADED = True
+        try:
+            if _PLANTILLA_CACHE_PATH.exists():
+                raw = json.loads(_PLANTILLA_CACHE_PATH.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    for k, v in raw.items():
+                        if isinstance(v, dict) and v:
+                            _PLANTILLA_PUESTO_CACHE[str(k).strip().upper()] = v
+        except Exception as exc:
+            print(f"[AryveHTTP] No se pudo leer cache en disco de plantillas: {exc}")
+
+
+def _guardar_cache_disco_plantillas() -> None:
+    with _PLANTILLA_DISK_LOCK:
+        try:
+            _PLANTILLA_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            tmp = _PLANTILLA_CACHE_PATH.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(_PLANTILLA_PUESTO_CACHE, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(_PLANTILLA_CACHE_PATH)
+        except Exception as exc:
+            print(f"[AryveHTTP] No se pudo guardar cache en disco de plantillas: {exc}")
+
+
+def _guardar_plantilla_en_memoria(nombre_upper: str, datos: dict[str, Any]) -> None:
+    if len(_PLANTILLA_PUESTO_CACHE) >= _PLANTILLA_CACHE_MAX and nombre_upper not in _PLANTILLA_PUESTO_CACHE:
+        try:
+            oldest = next(iter(_PLANTILLA_PUESTO_CACHE))
+            _PLANTILLA_PUESTO_CACHE.pop(oldest, None)
+        except StopIteration:
+            pass
+    _PLANTILLA_PUESTO_CACHE[nombre_upper] = datos
+
+
 async def cargar_plantilla_puesto(puesto_nombre: str, forzar: bool = False) -> dict[str, Any]:
-    """Lee la plantilla del puesto (Área, Niveles, Grupos, Clasificadores) con caché y herencia por familia."""
+    """Lee la plantilla del puesto (Área, Niveles, Grupos, Clasificadores) con caché en memoria/disco y timeout duro."""
     nombre_upper = (puesto_nombre or "").strip().upper()
     if not nombre_upper:
         return {}
-    if not forzar and nombre_upper in _PLANTILLA_PUESTO_CACHE:
-        return _PLANTILLA_PUESTO_CACHE[nombre_upper]
+
+    _cargar_cache_disco_plantillas()
+    cached = _PLANTILLA_PUESTO_CACHE.get(nombre_upper)
+    if not forzar and cached:
+        return cached
 
     def _fetch() -> dict[str, Any]:
+        if FirebaseClient.is_quota_exceeded():
+            return {}
         try:
             db = FirebaseClient.get_db()
             if db is None:
                 return {}
             col = db.collection("POSICIONES")
-            snap = col.document(sanitizar_doc_id(nombre_upper)).get(timeout=8.0)
+            snap = col.document(sanitizar_doc_id(nombre_upper)).get(timeout=7.0)
             datos = (snap.to_dict() or {}) if snap.exists else {}
 
             tiene_plantilla = bool(
@@ -105,23 +156,35 @@ async def cargar_plantilla_puesto(puesto_nombre: str, forzar: bool = False) -> d
             if not tiene_plantilla:
                 for patron, doc_base in _FALLBACK_FAMILIA_PUESTO:
                     if patron in nombre_upper and doc_base != nombre_upper:
-                        snap_base = col.document(sanitizar_doc_id(doc_base)).get(timeout=6.0)
+                        snap_base = col.document(sanitizar_doc_id(doc_base)).get(timeout=5.0)
                         if snap_base.exists:
                             base_dict = snap_base.to_dict() or {}
                             datos = {**base_dict, **{k: v for k, v in datos.items() if v}}
                         break
             return datos
         except Exception as exc:
-            print(f"[AryveHTTP] Aviso leyendo plantilla de Firestore (posible 429): {exc}")
+            FirebaseClient.mark_quota_exceeded(exc)
+            print(f"[AryveHTTP] Aviso leyendo plantilla de Firestore: {exc}")
             return {}
 
-    res = await asyncio.to_thread(_fetch)
+    res: dict[str, Any] = {}
+    try:
+        res = await asyncio.wait_for(asyncio.to_thread(_fetch), timeout=9.0)
+    except asyncio.TimeoutError:
+        print(f"[AryveHTTP] Timeout (>9s) leyendo plantilla de Firestore para '{nombre_upper}'")
+        res = {}
+
+    if not res and cached:
+        return cached
+
     if not res.get("area_organizacion") and not res.get("area_clave"):
         cve_inf, nom_inf = inferir_area_por_puesto(nombre_upper)
         if cve_inf:
             res = {**res, "area_clave": cve_inf, "area_organizacion": nom_inf}
     if res:
-        _PLANTILLA_PUESTO_CACHE[nombre_upper] = res
+        _guardar_plantilla_en_memoria(nombre_upper, res)
+        if res.get("clasificadores") or res.get("resumen_clasificadores_por_abuelo") or res.get("niveles_asignados"):
+            await asyncio.to_thread(_guardar_cache_disco_plantillas)
     return res
 
 
@@ -832,6 +895,7 @@ async def ejecutar_asignacion_clasificadores_http(
             if isinstance(c, dict)
         }
         combinados = list(actuales_list)
+        nuevos_items: list[dict[str, Any]] = []
         agregados = 0
         for item in cls_nuevos:
             clave_par = (int(item["IdTipoClasificador"]), int(item["IdClasificador"]))
@@ -839,6 +903,7 @@ async def ejecutar_asignacion_clasificadores_http(
                 existentes.add(clave_par)
                 item["IdEntidad"] = uid_int
                 combinados.append(item)
+                nuevos_items.append(item)
                 agregados += 1
 
         if agregados == 0 and len(actuales_list) > 0:
@@ -853,17 +918,101 @@ async def ejecutar_asignacion_clasificadores_http(
                 f"Ninguno de los clasificadores del puesto existe disponible en Aryve para #{uid_clean}."
             )
 
-        usuario_slim = {k: v for k, v in usuario.items() if v is not None}
-        usuario_slim["Posicion"] = _slim(usuario.get("Posicion"))
-        usuario_slim["AreaOrganizacion"] = _slim(usuario.get("AreaOrganizacion"))
-        usuario_slim["TimeZone"] = _slim(usuario.get("TimeZone"))
-        usuario_slim["Idioma"] = _slim(usuario.get("Idioma"))
-        usuario_slim["Niveles"] = [_slim_nivel_item(n) for n in (niveles if isinstance(niveles, list) else []) if isinstance(n, dict)]
-        usuario_slim["Grupos"] = [_slim_grupo_item(g) for g in (grupos if isinstance(grupos, list) else []) if isinstance(g, dict)]
-        usuario_slim["Clasificadores"] = [_slim_clasificador_item(c) for c in combinados if isinstance(c, dict)]
+        # Allow-list mínima para no exceder el límite de tamaño del cuerpo HTTP en ASP.NET
+        _FIELDS_KEEP = (
+            "ID",
+            "Bloqueado",
+            "Clave",
+            "Nombre",
+            "Apellidos",
+            "Email",
+            "VigenciaInicio",
+            "FechaInactivo",
+            "VigenciaFin",
+            "InicioOperaciones",
+            "IdPosicion",
+            "IdAreaOrganizacion",
+            "IdTimeZone",
+            "IdIdioma",
+            "PaisTelefono",
+            "IdPaisTelefono",
+            "Telefono",
+            "Estatus",
+            "IdEstatus",
+            "UsuarioGestor",
+            "Version",
+            "DashBoard",
+        )
+        usuario_base: dict[str, Any] = {
+            k: usuario[k] for k in _FIELDS_KEEP if k in usuario and usuario[k] is not None
+        }
+        if isinstance(usuario.get("Estatus"), dict):
+            usuario_base["Estatus"] = _slim(usuario.get("Estatus"))
+        if isinstance(usuario.get("PaisTelefono"), dict):
+            usuario_base["PaisTelefono"] = _slim(usuario.get("PaisTelefono"))
+        usuario_base["Posicion"] = _slim(usuario.get("Posicion"))
+        usuario_base["AreaOrganizacion"] = _slim(usuario.get("AreaOrganizacion"))
+        usuario_base["TimeZone"] = _slim(usuario.get("TimeZone"))
+        usuario_base["Idioma"] = _slim(usuario.get("Idioma"))
+        usuario_base["Niveles"] = [
+            _slim_nivel_item(n) for n in (niveles if isinstance(niveles, list) else []) if isinstance(n, dict)
+        ]
+        usuario_base["Delegados"] = []
+        usuario_base["Grupos"] = [
+            _slim_grupo_item(g) for g in (grupos if isinstance(grupos, list) else []) if isinstance(g, dict)
+        ]
 
-        await on_progress(85, f"Guardando {len(combinados)} clasificadores en Aryve (HTTP)...")
-        await api.put_json("base/kontrol/usuarios/save", usuario_slim)
+        # Primero intentar enviar la lista combinada slim si no supera un umbral seguro;
+        # si Aryve rechaza por tamaño de cuerpo HTTP (400), guardar únicamente los nuevos en lotes.
+        def _is_size_error(err: Exception) -> bool:
+            msg = str(err).lower()
+            return "tamaño permitido" in msg or "tamano permitido" in msg or "maxjsonlength" in msg
+
+        enviado = False
+        # ASP.NET limita MaxJsonDeserializerMembers (1000). Cada clasificador slim tiene ~7 campos,
+        # por lo que lotes de 80 items (~560 miembros + cabecera usuario) quedan holgados bajo el límite.
+        batch_size = 80
+        if len(combinados) <= batch_size:
+            payload_full = {
+                **usuario_base,
+                "Clasificadores": [_slim_clasificador_item(c) for c in combinados if isinstance(c, dict)],
+            }
+            await on_progress(85, f"Guardando {len(combinados)} clasificadores en Aryve (HTTP)...")
+            try:
+                await api.put_json("base/kontrol/usuarios/save", payload_full)
+                enviado = True
+            except Exception as exc:
+                if not _is_size_error(exc) or not nuevos_items:
+                    raise
+                print(
+                    f"[AsignarClasificadores] Payload completo excedió tamaño ({len(combinados)} items); "
+                    f"reintentando con {len(nuevos_items)} nuevos en lotes de {batch_size}."
+                )
+
+        if not enviado:
+            # Enviar únicamente los clasificadores nuevos (Estado: 1, ID: -1) en lotes pequeños
+            # manteniendo Niveles/Grupos actuales para evitar sobrescribirlos.
+            total_lotes = (len(nuevos_items) + batch_size - 1) // batch_size
+            version_actual = usuario_base.get("Version")
+            for idx in range(total_lotes):
+                lote = nuevos_items[idx * batch_size : (idx + 1) * batch_size]
+                pct = 60 + int(((idx + 1) / max(1, total_lotes)) * 35)
+                await on_progress(
+                    pct,
+                    f"Guardando lote {idx + 1}/{total_lotes} ({len(lote)} nuevos) en Aryve...",
+                )
+                payload_lote = {
+                    **usuario_base,
+                    "Clasificadores": [_slim_clasificador_item(c) for c in lote],
+                }
+                if version_actual is not None:
+                    payload_lote["Version"] = version_actual
+                resp = await api.put_json("base/kontrol/usuarios/save", payload_lote)
+                if isinstance(resp, dict) and resp.get("Version") is not None:
+                    version_actual = resp.get("Version")
+                else:
+                    # EnKontrol puede no devolver Version en el PUT; evitar conflicto optimista en siguiente lote
+                    version_actual = None
 
         return {
             "id_aryve": uid_clean,

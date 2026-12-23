@@ -165,31 +165,37 @@ class PuffyService:
         items: list[dict[str, Any]],
         contratacion: str = "MARY EK9_1",
         solicitante: str = "Yeudiel Esteban Richard Pérez",
+        texto_libre: str | None = None,
     ) -> dict[str, Any]:
-        """Envía los insumos marcados a Puffy para preparar una requisición EK10."""
-        if not items:
-            raise ValueError("Marca al menos un insumo antes de enviar a Puffy.")
-
+        """Envía los insumos marcados o un texto libre a Puffy para preparar una requisición EK10."""
         obra_clean = str(obra or "EY0").strip().upper()
-        lineas = [
-            "puedes hacer una requisicion",
-            f"Obra: {obra_clean}, contratación {contratacion} y a nombre de {solicitante}",
-        ]
-        for it in items:
-            insumo = re.sub(r"\.0+$", "", str(it.get("insumo") or "").strip())
-            cant = it.get("cantidad")
-            partida = str(it.get("partida") or "").strip()
-            if not insumo:
-                continue
-            if partida:
-                lineas.append(f"{insumo}, {cant}, {partida}")
-            else:
-                lineas.append(f"{insumo}, {cant}")
+        texto_custom = str(texto_libre or "").strip()
 
-        if len(lineas) <= 2:
-            raise ValueError("Los insumos seleccionados no tienen clave válida.")
+        if texto_custom:
+            texto_prompt = texto_custom
+        else:
+            if not items:
+                raise ValueError("Marca al menos un insumo o escribe un texto libre antes de enviar a Puffy.")
 
-        texto_prompt = "\n".join(lineas)
+            lineas = [
+                "puedes hacer una requisicion",
+                f"Obra: {obra_clean}, contratación {contratacion} y a nombre de {solicitante}",
+            ]
+            for it in items:
+                insumo = re.sub(r"\.0+$", "", str(it.get("insumo") or "").strip())
+                cant = it.get("cantidad")
+                partida = str(it.get("partida") or "").strip()
+                if not insumo:
+                    continue
+                if partida:
+                    lineas.append(f"{insumo}, {cant}, {partida}")
+                else:
+                    lineas.append(f"{insumo}, {cant}")
+
+            if len(lineas) <= 2:
+                raise ValueError("Los insumos seleccionados no tienen clave válida.")
+
+            texto_prompt = "\n".join(lineas)
         cfg = cls._config()
         headers = cls._headers(cfg["base_url"])
 

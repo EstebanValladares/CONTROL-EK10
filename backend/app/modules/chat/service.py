@@ -52,10 +52,23 @@ def _get_conn() -> sqlite3.Connection:
                         texto TEXT NOT NULL,
                         timestamp REAL NOT NULL,
                         fecha_hora TEXT NOT NULL,
-                        leido INTEGER DEFAULT 0
+                        leido INTEGER DEFAULT 0,
+                        reply_to_id INTEGER DEFAULT NULL,
+                        reply_to_nombre TEXT DEFAULT '',
+                        reply_to_texto TEXT DEFAULT ''
                     )
                     """
                 )
+                cols_existentes = {
+                    str(r["name"])
+                    for r in conn.execute("PRAGMA table_info(mensajes)").fetchall()
+                }
+                if "reply_to_id" not in cols_existentes:
+                    conn.execute("ALTER TABLE mensajes ADD COLUMN reply_to_id INTEGER DEFAULT NULL")
+                if "reply_to_nombre" not in cols_existentes:
+                    conn.execute("ALTER TABLE mensajes ADD COLUMN reply_to_nombre TEXT DEFAULT ''")
+                if "reply_to_texto" not in cols_existentes:
+                    conn.execute("ALTER TABLE mensajes ADD COLUMN reply_to_texto TEXT DEFAULT ''")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_canal_id ON mensajes(canal, id)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_dest_leido ON mensajes(destinatario_id, leido)")
                 conn.execute(
@@ -74,6 +87,15 @@ def _get_conn() -> sqlite3.Connection:
                     CREATE TABLE IF NOT EXISTS chat_lectura_general (
                         usuario_id TEXT PRIMARY KEY,
                         ultimo_id_leido INTEGER NOT NULL DEFAULT 0
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS chat_preferencias_usuario (
+                        usuario_id TEXT PRIMARY KEY,
+                        tema_id TEXT NOT NULL DEFAULT 'indigo',
+                        actualizado_en TEXT DEFAULT ''
                     )
                     """
                 )
@@ -442,6 +464,16 @@ def obtener_mensajes_sync(
         finally:
             conn.close()
 
+    def _build_reply(row: sqlite3.Row) -> dict[str, Any] | None:
+        rid = row["reply_to_id"]
+        if rid is None:
+            return None
+        return {
+            "id": int(rid),
+            "remitente_nombre": str(row["reply_to_nombre"] or ""),
+            "texto": str(row["reply_to_texto"] or ""),
+        }
+
     return [
         {
             "id": int(f["id"]),
@@ -456,6 +488,7 @@ def obtener_mensajes_sync(
             "fecha_hora": f["fecha_hora"],
             "hora_corta": _format_hora(float(f["timestamp"])),
             "leido": bool(f["leido"]),
+            "reply_to": _build_reply(f),
         }
         for f in filas
     ]
@@ -469,6 +502,9 @@ def enviar_mensaje_sync(
     texto: str,
     destinatario_id: str = "",
     destinatario_nombre: str = "",
+    reply_to_id: int | None = None,
+    reply_to_nombre: str = "",
+    reply_to_texto: str = "",
 ) -> dict[str, Any]:
     texto_limpio = str(texto or "").strip()
     if not texto_limpio:
@@ -484,15 +520,28 @@ def enviar_mensaje_sync(
     ts = ahora.timestamp()
     fecha_hora = ahora.strftime("%Y-%m-%d %H:%M:%S")
 
+    r_id: int | None = int(reply_to_id) if reply_to_id else None
+    r_nom = str(reply_to_nombre or "").strip()[:160]
+    r_txt = str(reply_to_texto or "").strip()[:220]
+
     with _db_lock:
         conn = _get_conn()
         try:
+            if r_id is not None:
+                orig = conn.execute(
+                    "SELECT remitente_nombre, texto FROM mensajes WHERE id = ? AND canal = ?",
+                    (r_id, canal_limpio),
+                ).fetchone()
+                if orig is not None:
+                    r_nom = str(orig["remitente_nombre"] or r_nom).strip()[:160]
+                    r_txt = str(orig["texto"] or r_txt).strip()[:220]
             cur = conn.execute(
                 """
                 INSERT INTO mensajes (
                     canal, remitente_id, remitente_nombre, remitente_rol,
-                    destinatario_id, destinatario_nombre, texto, timestamp, fecha_hora, leido
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    destinatario_id, destinatario_nombre, texto, timestamp, fecha_hora, leido,
+                    reply_to_id, reply_to_nombre, reply_to_texto
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                 """,
                 (
                     canal_limpio,
@@ -504,6 +553,9 @@ def enviar_mensaje_sync(
                     texto_limpio,
                     ts,
                     fecha_hora,
+                    r_id,
+                    r_nom,
+                    r_txt,
                 ),
             )
             msg_id = int(cur.lastrowid or 0)
@@ -531,6 +583,11 @@ def enviar_mensaje_sync(
             "fecha_hora": fecha_hora,
             "hora_corta": _format_hora(ts),
             "leido": False,
+            "reply_to": (
+                {"id": r_id, "remitente_nombre": r_nom, "texto": r_txt}
+                if r_id is not None
+                else None
+            ),
         },
     }
 
@@ -604,5 +661,54 @@ def obtener_resumen_no_leidos_sync(usuario_id: str) -> dict[str, Any]:
                 "general_no_leidos": gen_unread,
                 "en_linea": en_linea,
             }
+        finally:
+            conn.close()
+
+
+_TEMAS_VALIDOS = {"lavanda", "rosa", "durazno", "menta", "cielo", "purpura", "indigo", "grafito"}
+
+
+def obtener_tema_usuario_sync(usuario_id: str) -> dict[str, Any]:
+    uid = str(usuario_id or "").strip().lower()
+    if not uid:
+        return {"ok": True, "tema_id": "indigo"}
+    with _db_lock:
+        conn = _get_conn()
+        try:
+            row = conn.execute(
+                "SELECT tema_id FROM chat_preferencias_usuario WHERE usuario_id = ?",
+                (uid,),
+            ).fetchone()
+            tema = str(row["tema_id"]).strip().lower() if row and row["tema_id"] else "indigo"
+            if tema not in _TEMAS_VALIDOS:
+                tema = "indigo"
+            return {"ok": True, "tema_id": tema}
+        finally:
+            conn.close()
+
+
+def guardar_tema_usuario_sync(usuario_id: str, tema_id: str) -> dict[str, Any]:
+    uid = str(usuario_id or "").strip().lower()
+    tema = str(tema_id or "").strip().lower()
+    if tema not in _TEMAS_VALIDOS:
+        return {"ok": False, "error": "Tema inválido."}
+    if not uid:
+        return {"ok": True, "tema_id": tema}
+    ahora_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with _db_lock:
+        conn = _get_conn()
+        try:
+            conn.execute(
+                """
+                INSERT INTO chat_preferencias_usuario (usuario_id, tema_id, actualizado_en)
+                VALUES (?, ?, ?)
+                ON CONFLICT(usuario_id) DO UPDATE SET
+                    tema_id = excluded.tema_id,
+                    actualizado_en = excluded.actualizado_en
+                """,
+                (uid, tema, ahora_str),
+            )
+            conn.commit()
+            return {"ok": True, "tema_id": tema}
         finally:
             conn.close()
