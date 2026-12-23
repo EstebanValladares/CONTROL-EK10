@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../services/ek10_api.dart';
+import '../widgets/velas_eyes_loader.dart';
 
 class LoginScreen extends StatefulWidget {
   final Ek10Api api;
@@ -50,6 +52,7 @@ class _LoginScreenState extends State<LoginScreen> {
         _passCtrl.text,
         remember: _rememberMe,
       );
+      TextInput.finishAutofillContext(shouldSave: _rememberMe);
       widget.onSuccess();
     } catch (e) {
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
@@ -90,35 +93,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Center(
-                          child: Container(
-                            width: 82,
-                            height: 82,
-                            padding: const EdgeInsets.all(4),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Colors.white,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: const Color(0xFF0284C7).withValues(alpha: 0.18),
-                                  blurRadius: 22,
-                                  offset: const Offset(0, 8),
-                                ),
-                              ],
-                              border: Border.all(color: const Color(0xFFF1F5F9), width: 1.5),
-                            ),
-                            child: Container(
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.black,
-                              ),
-                              padding: const EdgeInsets.all(13),
-                              child: Image.asset(
-                                'assets/ojos_crop.png',
-                                fit: BoxFit.contain,
-                              ),
-                            ),
-                          ),
+                        const Center(
+                          child: VelasEyesLoader(size: 82),
                         ),
                         const SizedBox(height: 16),
                         const Text(
@@ -137,36 +113,106 @@ class _LoginScreenState extends State<LoginScreen> {
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
                         ),
-                        const SizedBox(height: 22),
+                        const SizedBox(height: 18),
 
-                        // Campo Usuario
-                        TextField(
-                          controller: _userCtrl,
-                          keyboardType: TextInputType.emailAddress,
-                          style: const TextStyle(color: Color(0xFF0F172A), fontSize: 14),
-                          decoration: _fieldDeco(
-                            hint: 'Usuario o correo Aryve',
-                            suffix: const Icon(Icons.person_outline, color: Color(0xFF94A3B8), size: 20),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-
-                        // Campo Contraseña con ojo para ver/ocultar
-                        TextField(
-                          controller: _passCtrl,
-                          obscureText: _obscurePass,
-                          style: const TextStyle(color: Color(0xFF0F172A), fontSize: 14),
-                          onSubmitted: (_) => _submit(),
-                          decoration: _fieldDeco(
-                            hint: 'Contraseña',
-                            suffix: IconButton(
-                              icon: Icon(
-                                _obscurePass ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                                color: const Color(0xFF94A3B8),
-                                size: 20,
+                        if (widget.api.savedUsername.isNotEmpty &&
+                            widget.api.savedPassword.isNotEmpty) ...[
+                          InkWell(
+                            onTap: _loading
+                                ? null
+                                : () {
+                                    _userCtrl.text = widget.api.savedUsername;
+                                    _passCtrl.text = widget.api.savedPassword;
+                                    _submit();
+                                  },
+                            borderRadius: BorderRadius.circular(14),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF0F9FF),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: const Color(0xFFBAE6FD)),
                               ),
-                              onPressed: () => setState(() => _obscurePass = !_obscurePass),
+                              child: Row(
+                                children: [
+                                  const CircleAvatar(
+                                    radius: 15,
+                                    backgroundColor: Color(0xFF0095D9),
+                                    child: Icon(Icons.bolt_rounded, color: Colors.white, size: 17),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        const Text(
+                                          'Inicio rápido',
+                                          style: TextStyle(
+                                            color: Color(0xFF0369A1),
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Entrar como ${widget.api.savedUsername}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: Color(0xFF0F172A),
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Icon(Icons.arrow_forward_ios_rounded,
+                                      size: 14, color: Color(0xFF0284C7)),
+                                ],
+                              ),
                             ),
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+
+                        AutofillGroup(
+                          child: Column(
+                            children: [
+                              // Campo Usuario
+                              TextField(
+                                controller: _userCtrl,
+                                keyboardType: TextInputType.emailAddress,
+                                textInputAction: TextInputAction.next,
+                                autofillHints: const [AutofillHints.username, AutofillHints.email],
+                                style: const TextStyle(color: Color(0xFF0F172A), fontSize: 14),
+                                decoration: _fieldDeco(
+                                  hint: 'Usuario o correo Aryve',
+                                  suffix: const Icon(Icons.person_outline, color: Color(0xFF94A3B8), size: 20),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+
+                              // Campo Contraseña con ojo para ver/ocultar
+                              TextField(
+                                controller: _passCtrl,
+                                obscureText: _obscurePass,
+                                textInputAction: TextInputAction.done,
+                                autofillHints: const [AutofillHints.password],
+                                style: const TextStyle(color: Color(0xFF0F172A), fontSize: 14),
+                                onSubmitted: (_) => _submit(),
+                                decoration: _fieldDeco(
+                                  hint: 'Contraseña',
+                                  suffix: IconButton(
+                                    icon: Icon(
+                                      _obscurePass ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                                      color: const Color(0xFF94A3B8),
+                                      size: 20,
+                                    ),
+                                    onPressed: () => setState(() => _obscurePass = !_obscurePass),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                         const SizedBox(height: 10),

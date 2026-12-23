@@ -73,7 +73,7 @@ def _get_aryve_session(aryve_user: str = "", aryve_pass: str = "") -> requests.S
 
         session = requests.Session()
         session.verify = False
-        adapter = HTTPAdapter(pool_connections=SCAN_WORKERS, pool_maxsize=SCAN_WORKERS)
+        adapter = HTTPAdapter(pool_connections=3, pool_maxsize=3)
         session.mount("https://", adapter)
         session.mount("http://", adapter)
         r_login = session.post(
@@ -509,28 +509,39 @@ def escanear_ppto_kontrol_sync(
 
         evaluadas: list[dict[str, Any]] = []
         procesadas = 0
-        TELEMETRIA.iniciar_lote("escaneo", obra["clave"], total_tarjetas, SCAN_WORKERS)
+        workers_ini = TELEMETRIA.get_scan_workers()
+        TELEMETRIA.iniciar_lote("escaneo", obra["clave"], total_tarjetas, workers_ini)
         try:
-            with ThreadPoolExecutor(max_workers=SCAN_WORKERS) as pool:
-                for t in tarjetas:
-                    TELEMETRIA.esperar_permiso_peticion()
-                    TELEMETRIA.enter_hilo()
-                    try:
-                        res = pool.submit(_evaluar_tarjeta, session, t, id_tabulador).result()
-                    finally:
-                        TELEMETRIA.exit_hilo()
-                    procesadas += 1
-                    TELEMETRIA.actualizar_progreso(procesadas, total_tarjetas)
-                    if res is not None:
-                        evaluadas.append(res)
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                idx = 0
+                while idx < total_tarjetas:
+                    w_actual = TELEMETRIA.get_scan_workers()
+                    lote_tarjetas = tarjetas[idx : idx + w_actual]
+                    idx += len(lote_tarjetas)
+
+                    futs = []
+                    for t in lote_tarjetas:
+                        TELEMETRIA.esperar_permiso_peticion()
+                        TELEMETRIA.enter_hilo()
+                        futs.append(pool.submit(_evaluar_tarjeta, session, t, id_tabulador))
+
+                    for fut in as_completed(futs):
+                        try:
+                            res = fut.result()
+                        finally:
+                            TELEMETRIA.exit_hilo()
+                        procesadas += 1
+                        TELEMETRIA.actualizar_progreso(procesadas, total_tarjetas)
+                        if res is not None:
+                            evaluadas.append(res)
                     pausa_s = max(SCAN_DELAY_SECONDS, TELEMETRIA.calcular_pausa_adaptativa_s(es_limpieza=False))
-                    if pausa_s > 0:
+                    if pausa_s > 0 and procesadas < total_tarjetas:
                         time.sleep(pausa_s)
                     if progress_cb and (procesadas % 5 == 0 or procesadas == total_tarjetas):
                         progress_cb(
                             procesadas,
                             total_tarjetas,
-                            f"Escaneando {obra['clave']}: {procesadas}/{total_tarjetas} tarjetas...",
+                            f"Escaneando {obra['clave']}: {procesadas}/{total_tarjetas} tarjetas ({TELEMETRIA.get_scan_workers()} hilo(s))...",
                         )
             TELEMETRIA.finalizar_lote(f"Escaneo completado ({procesadas}/{total_tarjetas})")
         except (CircuitoAbiertoError, LoteAbortadoError) as exc:
@@ -921,3 +932,96 @@ def limpiar_negativos_obra_sync(
         "duracion_segundos": round(time.perf_counter() - t0, 2),
         "detalles": detalles,
     }
+
+
+def generar_explosion_obra_sync(
+    clave_obra: str = "",
+    id_obra: int | None = None,
+    aryve_user: str = "",
+    aryve_pass: str = "",
+) -> dict[str, Any]:
+    """Ejecuta GenerarExplosionKontrol en Aryve para el tabulador principal de una obra."""
+    t0 = time.perf_counter()
+    session = _get_aryve_session(aryve_user, aryve_pass)
+    obra = _resolver_obra(session, clave_obra, id_obra, aryve_user, aryve_pass)
+    id_obra_real = int(obra["id_obra"])
+    clave_real = str(obra.get("clave") or clave_obra or id_obra_real)
+
+    TELEMETRIA.iniciar_lote("explosion", clave_real, 2, 1)
+    headers_exp = {
+        "X-EK-PAGE-ID": "ExplosionInsumosKontrol",
+        "X-Requested-With": "XMLHttpRequest",
+    }
+    try:
+        TELEMETRIA.antes_de_peticion()
+        param_tab = _encode_param(
+            {"idObra": id_obra_real, "idTipoWBS": 4, "activos": 1, "principal": 1}
+        )
+        t_tab = time.perf_counter()
+        r_tab = session.get(
+            f"{ARYVE_BASE}/base/scco/TabuladoresInsumos/all/{param_tab}",
+            headers=headers_exp,
+            timeout=30,
+        )
+        TELEMETRIA.registrar_peticion(
+            endpoint="TabuladoresInsumos/all",
+            codigo=clave_real,
+            http_status=r_tab.status_code,
+            latencia_ms=(time.perf_counter() - t_tab) * 1000.0,
+            ok=200 <= r_tab.status_code < 300,
+        )
+        if not (200 <= r_tab.status_code < 300):
+            raise RuntimeError(f"Error consultando tabulador principal (HTTP {r_tab.status_code}).")
+
+        tab_raw = r_tab.json()
+        tabs = (
+            tab_raw
+            if isinstance(tab_raw, list)
+            else (tab_raw.get("Data") or tab_raw.get("data") or [])
+            if isinstance(tab_raw, dict)
+            else []
+        )
+        if not tabs:
+            raise RuntimeError(f"No se encontró tabulador principal activo para la obra {clave_real}.")
+        id_tabulador = int(
+            tabs[0].get("IdTabulador")
+            or tabs[0].get("idTabulador")
+            or tabs[0].get("Id")
+            or 0
+        )
+        if id_tabulador <= 0:
+            raise RuntimeError(f"IdTabulador inválido para la obra {clave_real}.")
+
+        TELEMETRIA.antes_de_peticion()
+        t_exp = time.perf_counter()
+        r_exp = session.put(
+            f"{ARYVE_BASE}/base/scco/ExplosionInsumos/Get/GenerarExplosionKontrol/",
+            data=json.dumps(
+                {"IdObra": id_obra_real, "IdTipoWBS": 4, "IdTabulador": id_tabulador}
+            ),
+            headers={**headers_exp, "Content-Type": "text/plain;charset=UTF-8"},
+            timeout=180,
+        )
+        TELEMETRIA.registrar_peticion(
+            endpoint="GenerarExplosionKontrol",
+            codigo=clave_real,
+            http_status=r_exp.status_code,
+            latencia_ms=(time.perf_counter() - t_exp) * 1000.0,
+            ok=200 <= r_exp.status_code < 300,
+            es_escritura=True,
+        )
+        if not (200 <= r_exp.status_code < 300):
+            raise RuntimeError(f"Error generando explosión en Aryve (HTTP {r_exp.status_code}).")
+
+        TELEMETRIA.finalizar_lote(f"Explosión completada ({clave_real})")
+        return {
+            "ok": True,
+            "clave": clave_real,
+            "id_obra": id_obra_real,
+            "id_tabulador": id_tabulador,
+            "http_status": r_exp.status_code,
+            "duracion_segundos": round(time.perf_counter() - t0, 2),
+        }
+    except (CircuitoAbiertoError, LoteAbortadoError) as exc:
+        TELEMETRIA.finalizar_lote(f"Detenido: {exc}")
+        raise

@@ -37,6 +37,7 @@ class PptoKontrolTelemetria:
         self.latencias_degradadas_consecutivas_max: int = 2
         self.cooldown_circuito_s: float = 60.0
         self._degradadas_consecutivas: int = 0
+        self.scan_workers_config: int = 1  # 1..3 hilos configurables para escaneo (limpieza siempre 1)
 
         # Estado de ejecución en vivo
         self._hilos_activos: int = 0
@@ -353,6 +354,18 @@ class PptoKontrolTelemetria:
                 ratio_actual = (latencia_ms / self._baseline_ms) if self._baseline_ms else 1.0
                 if latencia_ms >= self.umbral_degradado_ms or ratio_actual >= 3.0:
                     self._degradadas_consecutivas += 1
+                    if self.scan_workers_config > 1:
+                        self.scan_workers_config -= 1
+                        self._max_hilos = self.scan_workers_config
+                        self._agregar_evento_locked(
+                            tipo="warn",
+                            metodo="AUTO",
+                            endpoint="hilos",
+                            status_http=status_http,
+                            latencia_ms=latencia_ms,
+                            referencia=referencia,
+                            detalle=f"Auto-ajuste: hilos bajados a {self.scan_workers_config} por latencia ({latencia_ms:.0f} ms)",
+                        )
                 else:
                     self._degradadas_consecutivas = 0
 
@@ -468,6 +481,10 @@ class PptoKontrolTelemetria:
                 detalle="Circuit Breaker reseteado manualmente",
             )
 
+    def get_scan_workers(self) -> int:
+        with self._lock:
+            return max(1, min(3, int(self.scan_workers_config)))
+
     def actualizar_config(
         self,
         *,
@@ -476,6 +493,7 @@ class PptoKontrolTelemetria:
         umbral_degradado_ms: float | None = None,
         umbral_critico_ms: float | None = None,
         umbral_errores_consecutivos: int | None = None,
+        scan_workers: int | None = None,
     ) -> None:
         with self._lock:
             if pausa_base_escaneo_s is not None:
@@ -488,6 +506,10 @@ class PptoKontrolTelemetria:
                 self.umbral_critico_ms = max(500.0, float(umbral_critico_ms))
             if umbral_errores_consecutivos is not None:
                 self.umbral_errores_consecutivos = max(1, int(umbral_errores_consecutivos))
+            if scan_workers is not None:
+                self.scan_workers_config = max(1, min(3, int(scan_workers)))
+                if self._operacion_actual == "escaneo":
+                    self._max_hilos = self.scan_workers_config
 
     def snapshot(self, modulo_pausado: bool = True, ultimos_eventos: int = 30) -> dict[str, Any]:
         ahora = time.time()
@@ -547,6 +569,7 @@ class PptoKontrolTelemetria:
                     "activos": self._hilos_activos,
                     "max_hilos": self._max_hilos,
                     "en_espera": self._en_espera_cola,
+                    "scan_workers_config": self.scan_workers_config,
                 },
                 "red": {
                     "baseline_ms": round(self._baseline_ms, 1) if self._baseline_ms else None,
