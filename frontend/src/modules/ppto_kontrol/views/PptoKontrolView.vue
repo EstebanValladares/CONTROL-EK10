@@ -40,7 +40,7 @@ type FiltroVista = 'anomalias' | 'fraccionadas' | 'todas'
 type TabVista = 'auditoria' | 'historial' | 'programar'
 
 const tabActiva = ref<TabVista>('auditoria')
-const moduloPausado = true
+const bloquearPeticionesAryve = true
 const progEstadoResumen = ref({ activo: false, enCurso: false, totalObras: 0 })
 const obras = ref<ObraKontrol[]>([])
 const loadingObras = ref(false)
@@ -62,6 +62,8 @@ const limpiarProgress = ref(0)
 const limpiarMessage = ref('')
 const limpiarResumen = ref('')
 const modalLimpiarAbierto = ref(false)
+const modalLimpiarOrigen = ref<'auditoria' | 'historial'>('auditoria')
+const modalLimpiarObra = ref<{ id_obra: number | null; clave: string }>({ id_obra: null, clave: '' })
 const pendientesLimpiar = ref<ObjetivoLimpieza[]>([])
 const totalNegativosPendientesModal = computed(() =>
   pendientesLimpiar.value.reduce((acc, o) => acc + (o.negativos_antes ?? 0), 0),
@@ -158,7 +160,51 @@ function fmtTiempo(seg: number | undefined | null): string {
 const detalleGuardado = ref<DetalleGuardado | null>(null)
 const loadingDetalle = ref(false)
 const filtroDetalle = ref('')
+const soloTipo1Historial = ref(true)
 const tabDetalleHistorial = ref<'negativos' | 'corregidos'>('negativos')
+
+function esInsumoTipo1(clave?: string | null, esTipo1?: boolean): boolean {
+  if (typeof esTipo1 === 'boolean') return esTipo1
+  const c = String(clave ?? '').trim()
+  return c.startsWith('1')
+}
+
+function tipoInsumoDigito(clave?: string | null, tipo?: number): number {
+  if (typeof tipo === 'number' && tipo > 0) return tipo
+  const c = String(clave ?? '').trim()
+  return c && /^\d/.test(c) ? Number(c[0]) : 0
+}
+
+function negativosTipo1Fila(f: FilaKontrol): number {
+  if (f.suministros_negativos && f.suministros_negativos.length > 0) {
+    return f.suministros_negativos.filter((sn) => esInsumoTipo1(sn.clave, sn.es_tipo_1)).length
+  }
+  return f.suministros_negativos_tipo1_count ?? 0
+}
+
+const totalNegativosTipo1Resultado = computed(() => {
+  if (!resultado.value) return 0
+  let total = 0
+  for (const t of resultado.value.tarjetas) {
+    for (const f of t.filas) {
+      total += negativosTipo1Fila(f)
+    }
+  }
+  return total
+})
+
+const conteoHistorialTipos = computed(() => {
+  const lista = detalleGuardado.value?.detalle ?? []
+  let tipo1 = 0
+  let todos = 0
+  for (const t of lista) {
+    for (const n of t.negativos) {
+      todos += 1
+      if (esInsumoTipo1(n.clave)) tipo1 += 1
+    }
+  }
+  return { tipo1, todos }
+})
 const obraHistorial = ref('')
 const carteraAbierta = ref(false)
 const dropdownObrasAbierto = ref(false)
@@ -173,15 +219,33 @@ function cerrarDropdownDelay() {
 const detalleFiltrado = computed(() => {
   const lista = detalleGuardado.value?.detalle ?? []
   const q = filtroDetalle.value.trim().toLowerCase()
-  if (!q) return lista
-  return lista.filter(
-    (t) =>
-      (t.codigo ?? '').toLowerCase().includes(q) ||
-      (t.nombre ?? '').toLowerCase().includes(q) ||
-      t.negativos.some(
-        (n) => (n.clave ?? '').toLowerCase().includes(q) || (n.nombre ?? '').toLowerCase().includes(q),
-      ),
-  )
+  const resultadoLista: typeof lista = []
+
+  for (const t of lista) {
+    const negsPorTipo = soloTipo1Historial.value
+      ? t.negativos.filter((n) => esInsumoTipo1(n.clave))
+      : t.negativos
+
+    if (negsPorTipo.length === 0) continue
+
+    if (!q) {
+      resultadoLista.push({ ...t, negativos: negsPorTipo })
+      continue
+    }
+
+    const matchTarjeta =
+      (t.codigo ?? '').toLowerCase().includes(q) || (t.nombre ?? '').toLowerCase().includes(q)
+    const negsMatch = matchTarjeta
+      ? negsPorTipo
+      : negsPorTipo.filter(
+          (n) => (n.clave ?? '').toLowerCase().includes(q) || (n.nombre ?? '').toLowerCase().includes(q),
+        )
+
+    if (negsMatch.length > 0) {
+      resultadoLista.push({ ...t, negativos: negsMatch })
+    }
+  }
+  return resultadoLista
 })
 
 const corregidosAgrupados = computed(() => {
@@ -536,7 +600,10 @@ function recalcularResumenLocal() {
 }
 
 async function limpiarFila(tarjeta: TarjetaKontrol, fila: FilaKontrol) {
+  if (bloquearPeticionesAryve) return
   if (fila.id_asignacion == null) return
+  const tipo1Count = negativosTipo1Fila(fila)
+  if (tipo1Count === 0) return
   const k = keyFila(tarjeta.id_wbs, fila.id_asignacion)
   if (limpiandoFila.value[k]) return
 
@@ -549,7 +616,7 @@ async function limpiarFila(tarjeta: TarjetaKontrol, fila: FilaKontrol) {
       id_asignacion: fila.id_asignacion,
       id_tabulador: fila.id_tabulador ?? tarjeta.id_tabulador ?? resultado.value?.id_tabulador ?? null,
       id_obra: resultado.value?.obra.id_obra ?? null,
-      negativos_antes: fila.suministros_negativos_count ?? 0,
+      negativos_antes: tipo1Count,
     })
     const despues = res.negativos_despues ?? (res.ok ? 0 : fila.suministros_negativos_count ?? 0)
     fila.suministros_negativos_count = despues
@@ -569,24 +636,88 @@ async function limpiarFila(tarjeta: TarjetaKontrol, fila: FilaKontrol) {
 }
 
 async function limpiarTodosLosNegativos() {
+  if (bloquearPeticionesAryve) return
   if (!resultado.value || limpiandoTodo.value) return
   const objetivos: ObjetivoLimpieza[] = []
   for (const t of resultado.value.tarjetas) {
     for (const f of t.filas) {
-      if ((f.suministros_negativos_count ?? 0) > 0 && f.id_asignacion != null) {
+      const tipo1Count = negativosTipo1Fila(f)
+      if (tipo1Count > 0 && f.id_asignacion != null) {
         objetivos.push({
           id_wbs: t.id_wbs,
           id_asignacion: f.id_asignacion,
           id_tabulador: f.id_tabulador ?? t.id_tabulador ?? resultado.value.id_tabulador ?? null,
           codigo: `${t.codigo} #${f.fila}`,
           nombre: t.nombre,
-          negativos_antes: f.suministros_negativos_count ?? 0,
+          negativos_antes: tipo1Count,
         })
       }
     }
   }
   if (objetivos.length === 0) return
   pendientesLimpiar.value = objetivos
+  modalLimpiarOrigen.value = 'auditoria'
+  modalLimpiarObra.value = {
+    id_obra: resultado.value.obra.id_obra,
+    clave: resultado.value.obra.clave,
+  }
+  modalLimpiarAbierto.value = true
+}
+
+function objetivosTipo1DesdeHistorial(
+  tarjetas: DetalleGuardado['detalle'],
+): ObjetivoLimpieza[] {
+  const objetivos: ObjetivoLimpieza[] = []
+  const tabGlobal = detalleGuardado.value?.id_tabulador ?? null
+  for (const t of tarjetas) {
+    const porFila = new Map<
+      string,
+      { fila: number; id_asignacion: number | null; id_tabulador: number | null; count: number }
+    >()
+    for (const n of t.negativos) {
+      if (!esInsumoTipo1(n.clave)) continue
+      const filaNum = Number(n.fila || 1)
+      const key = `${n.id_asignacion ?? 'f'}-${filaNum}`
+      const actual = porFila.get(key)
+      if (actual) {
+        actual.count += 1
+      } else {
+        porFila.set(key, {
+          fila: filaNum,
+          id_asignacion: n.id_asignacion ?? null,
+          id_tabulador: n.id_tabulador ?? tabGlobal,
+          count: 1,
+        })
+      }
+    }
+    for (const f of porFila.values()) {
+      objetivos.push({
+        id_wbs: t.id_wbs,
+        id_asignacion: f.id_asignacion,
+        fila: f.fila,
+        id_tabulador: f.id_tabulador,
+        codigo: `${t.codigo} #${f.fila}`,
+        nombre: t.nombre,
+        negativos_antes: f.count,
+      })
+    }
+  }
+  return objetivos
+}
+
+function limpiarTipo1DesdeHistorial(tarjeta?: DetalleGuardado['detalle'][number]) {
+  if (bloquearPeticionesAryve) return
+  if (!detalleGuardado.value || limpiandoTodo.value) return
+  const fuente = tarjeta ? [tarjeta] : detalleGuardado.value.detalle
+  const objetivos = objetivosTipo1DesdeHistorial(fuente)
+  if (objetivos.length === 0) return
+
+  pendientesLimpiar.value = objetivos
+  modalLimpiarOrigen.value = 'historial'
+  modalLimpiarObra.value = {
+    id_obra: detalleGuardado.value.id_obra ?? null,
+    clave: detalleGuardado.value.clave,
+  }
   modalLimpiarAbierto.value = true
 }
 
@@ -596,8 +727,12 @@ function cerrarModalLimpiar() {
 }
 
 async function confirmarLimpiezaModal() {
-  if (!resultado.value || limpiandoTodo.value || pendientesLimpiar.value.length === 0) return
+  if (bloquearPeticionesAryve) return
+  if (limpiandoTodo.value || pendientesLimpiar.value.length === 0) return
+  if (modalLimpiarOrigen.value === 'auditoria' && !resultado.value) return
   const objetivos = [...pendientesLimpiar.value]
+  const origen = modalLimpiarOrigen.value
+  const obraMeta = { ...modalLimpiarObra.value }
   modalLimpiarAbierto.value = false
 
   limpiandoTodo.value = true
@@ -608,8 +743,8 @@ async function confirmarLimpiezaModal() {
 
   try {
     const start = await iniciarLimpiezaObra(
-      resultado.value.obra.id_obra,
-      resultado.value.obra.clave,
+      obraMeta.id_obra,
+      obraMeta.clave,
       objetivos,
     )
     const poll = async () => {
@@ -621,9 +756,9 @@ async function confirmarLimpiezaModal() {
           limpiandoTodo.value = false
           limpiarProgress.value = 100
           const r = st.result
-          limpiarResumen.value = `Limpieza terminada en ${r.duracion_segundos}s: ${r.limpiadas}/${r.total} asignación(es) guardadas (${r.negativos_resueltos} negativo(s) enviados)${r.fallidas ? `, ${r.fallidas} con error` : ''}. Verificando en vivo...`
-          // Actualizar estado local para cada detalle retornado
-          if (resultado.value) {
+          limpiarResumen.value = `Limpieza terminada en ${r.duracion_segundos}s: ${r.limpiadas}/${r.total} asignación(es) guardadas (${r.negativos_resueltos} negativo(s) enviados)${r.fallidas ? `, ${r.fallidas} con error` : ''}.`
+
+          if (origen === 'auditoria' && resultado.value) {
             for (const d of r.detalles) {
               const t = resultado.value.tarjetas.find((x) => x.id_wbs === d.id_wbs)
               const f = t?.filas.find((x) => x.id_asignacion === d.id_asignacion)
@@ -641,9 +776,18 @@ async function confirmarLimpiezaModal() {
               }
             }
             recalcularResumenLocal()
+            void ejecutarEscaneo(true)
+          } else if (origen === 'historial' && detalleGuardado.value) {
+            const wbsLimpiados = new Set(r.detalles.filter((d) => d.ok).map((d) => d.id_wbs))
+            for (const t of detalleGuardado.value.detalle) {
+              if (wbsLimpiados.has(t.id_wbs)) {
+                t.negativos = t.negativos.filter((n) => !esInsumoTipo1(n.clave))
+              }
+            }
+            detalleGuardado.value.detalle = detalleGuardado.value.detalle.filter(
+              (t) => t.negativos.length > 0,
+            )
           }
-          // Re-escanear en vivo para confirmar con Aryve y actualizar Historial/Corregidos
-          void ejecutarEscaneo(true)
           return
         }
         if (st.status === 'error') {
@@ -665,6 +809,7 @@ async function confirmarLimpiezaModal() {
 }
 
 async function ejecutarEscaneo(conservarBannerLimpieza = false) {
+  if (bloquearPeticionesAryve) return
   const clave = claveInput.value.trim()
   if (!clave) {
     errorMsg.value = 'Ingresa o selecciona la clave de una obra (ej. KB2 o KB3).'
@@ -944,15 +1089,54 @@ onBeforeUnmount(() => {
 
           <div
             v-if="(tabDetalleHistorial === 'negativos' && detalleGuardado.detalle.length > 0) || (tabDetalleHistorial === 'corregidos' && (detalleGuardado.corregidos?.length ?? 0) > 0)"
-            class="relative"
+            class="flex flex-col sm:flex-row sm:items-center gap-2"
           >
-            <Search :size="13" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-            <input
-              v-model="filtroDetalle"
-              type="text"
-              placeholder="Filtrar tarjeta o insumo..."
-              class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 focus:bg-white"
-            />
+            <div class="relative flex-1">
+              <Search :size="13" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+              <input
+                v-model="filtroDetalle"
+                type="text"
+                placeholder="Filtrar tarjeta o insumo..."
+                class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 focus:bg-white"
+              />
+            </div>
+
+            <div
+              v-if="tabDetalleHistorial === 'negativos'"
+              class="flex items-center gap-2 shrink-0 self-start sm:self-auto"
+            >
+              <div class="inline-flex rounded-xl bg-slate-100 p-0.5 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  class="px-2.5 py-1 rounded-lg transition cursor-pointer"
+                  :class="soloTipo1Historial ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
+                  @click="soloTipo1Historial = true"
+                >
+                  Tipo 1 ({{ conteoHistorialTipos.tipo1 }})
+                </button>
+                <button
+                  type="button"
+                  class="px-2.5 py-1 rounded-lg transition cursor-pointer"
+                  :class="!soloTipo1Historial ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
+                  @click="soloTipo1Historial = false"
+                >
+                  Todos ({{ conteoHistorialTipos.todos }})
+                </button>
+              </div>
+
+              <button
+                v-if="soloTipo1Historial && conteoHistorialTipos.tipo1 > 0"
+                type="button"
+                :disabled="bloquearPeticionesAryve || limpiandoTodo"
+                title="Depura directamente los negativos Tipo 1 de esta obra sin re-escanear. Bloqueado temporalmente."
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-[11px] font-semibold shadow-xs transition cursor-pointer"
+                @click="limpiarTipo1DesdeHistorial()"
+              >
+                <Loader2 v-if="limpiandoTodo" :size="12" class="animate-spin" />
+                <Sparkles v-else :size="12" />
+                <span>Limpiar Tipo 1 ({{ conteoHistorialTipos.tipo1 }})</span>
+              </button>
+            </div>
           </div>
 
           <template v-if="tabDetalleHistorial === 'corregidos'">
@@ -1000,7 +1184,11 @@ onBeforeUnmount(() => {
             Sin insumos negativos en el último escaneo.
           </p>
           <p v-else-if="detalleFiltrado.length === 0" class="text-xs text-slate-400 text-center py-6">
-            Sin coincidencias para "{{ filtroDetalle }}".
+            {{
+              filtroDetalle
+                ? `Sin coincidencias para "${filtroDetalle}".`
+                : 'Sin insumos negativos de Tipo 1 (depurables) en esta obra.'
+            }}
           </p>
           <div v-else class="divide-y divide-slate-100 max-h-[34rem] overflow-y-auto pr-1">
             <div
@@ -1012,22 +1200,45 @@ onBeforeUnmount(() => {
                 <p class="text-xs font-semibold text-slate-800 leading-snug min-w-0">
                   <span class="font-mono font-bold text-sky-700 mr-1.5">{{ t.codigo }}</span>{{ t.nombre }}
                 </p>
-                <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 text-[10px] font-bold tabular-nums shrink-0 leading-none">
-                  {{ t.negativos.length }}
-                </span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button
+                    v-if="soloTipo1Historial"
+                    type="button"
+                    :disabled="bloquearPeticionesAryve || limpiandoTodo"
+                    title="Limpiar Tipo 1 de esta tarjeta sin re-escanear. Bloqueado temporalmente."
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 disabled:opacity-45 disabled:cursor-not-allowed text-emerald-700 border border-emerald-200 text-[10px] font-bold transition cursor-pointer"
+                    @click="limpiarTipo1DesdeHistorial(t)"
+                  >
+                    <Sparkles :size="10" />
+                    <span>Limpiar</span>
+                  </button>
+                  <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 text-[10px] font-bold tabular-nums leading-none">
+                    {{ t.negativos.length }}
+                  </span>
+                </div>
               </div>
 
               <div class="ml-1 pl-3 border-l-2 border-slate-200/80 space-y-0.5">
                 <div
                   v-for="(n, i) in t.negativos"
                   :key="i"
-                  class="flex items-baseline gap-2.5 py-0.5 px-1.5 -mx-1.5 rounded-md hover:bg-slate-50 transition-colors"
+                  class="flex items-baseline gap-2 py-0.5 px-1.5 -mx-1.5 rounded-md hover:bg-slate-50 transition-colors"
                 >
                   <span class="font-mono text-[11px] font-medium text-cyan-700/90 tabular-nums shrink-0 w-[4.75rem]">
                     {{ n.clave || '—' }}
                   </span>
-                  <span class="text-[11px] text-slate-600 leading-snug min-w-0">
+                  <span class="text-[11px] text-slate-600 leading-snug min-w-0 flex-1">
                     {{ n.nombre || 'Sin nombre' }}
+                  </span>
+                  <span
+                    class="px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0"
+                    :class="
+                      esInsumoTipo1(n.clave)
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                        : 'bg-slate-100 text-slate-500'
+                    "
+                  >
+                    {{ esInsumoTipo1(n.clave) ? 'Tipo 1' : `Tipo ${tipoInsumoDigito(n.clave) || '?'}` }}
                   </span>
                 </div>
               </div>
@@ -1359,20 +1570,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- Aviso de pausa temporal -->
-      <div
-        v-if="moduloPausado"
-        class="rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs sm:text-sm text-amber-900 flex items-start gap-2.5 shadow-xs"
-      >
-        <AlertTriangle :size="17" class="shrink-0 text-amber-600 mt-0.5" />
-        <div>
-          <p class="font-bold">Auditoría en vivo pausada temporalmente</p>
-          <p class="text-xs text-amber-800/90 mt-0.5">
-            Los escaneos y limpiezas hacia Aryve están en pausa por revisión con TI para proteger la red. Puedes seguir consultando tus registros guardados en <strong>Historial</strong>.
-          </p>
-        </div>
-      </div>
-
       <!-- Barra de selección de obra -->
       <form
         class="flex flex-col sm:flex-row gap-2.5"
@@ -1403,19 +1600,20 @@ onBeforeUnmount(() => {
 
         <button
           type="submit"
-          :disabled="moduloPausado || loadingScan"
+          :disabled="bloquearPeticionesAryve || loadingScan"
+          title="Envío de peticiones deshabilitado temporalmente mientras se optimiza la auditoría"
           class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold shadow-sm transition cursor-pointer shrink-0"
         >
           <Loader2 v-if="loadingScan" :size="16" class="animate-spin" />
           <RefreshCw v-else :size="16" />
-          <span>{{ moduloPausado ? 'En pausa' : loadingScan ? 'Escaneando obra...' : 'Escanear obra' }}</span>
+          <span>{{ loadingScan ? 'Escaneando obra...' : 'Escanear obra' }}</span>
         </button>
 
         <button
           type="button"
-          :disabled="limpiandoTodo || loadingScan || !resultado || (resultado.resumen.total_suministros_negativos ?? 0) === 0"
+          :disabled="bloquearPeticionesAryve || limpiandoTodo || loadingScan || !resultado || totalNegativosTipo1Resultado === 0"
           class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:hover:bg-emerald-600 text-white text-sm font-semibold shadow-sm transition cursor-pointer disabled:cursor-not-allowed shrink-0"
-          title="Limpiar suministros negativos detectados vía HTTP"
+          title="Solo depura insumos negativos de Tipo 1 (claves 1xxxxxx). Envío deshabilitado temporalmente."
           @click="limpiarTodosLosNegativos"
         >
           <Loader2 v-if="limpiandoTodo" :size="16" class="animate-spin" />
@@ -1424,9 +1622,9 @@ onBeforeUnmount(() => {
             {{
               limpiandoTodo
                 ? `Limpiando ${limpiarProgress}%`
-                : resultado && (resultado.resumen.total_suministros_negativos ?? 0) > 0
-                  ? `Limpiar (${resultado.resumen.total_suministros_negativos})`
-                  : 'Limpiar'
+                : resultado && totalNegativosTipo1Resultado > 0
+                  ? `Limpiar Tipo 1 (${totalNegativosTipo1Resultado})`
+                  : 'Limpiar Tipo 1'
             }}
           </span>
         </button>
@@ -1796,17 +1994,24 @@ onBeforeUnmount(() => {
                                   <ChevronRight v-else :size="11" />
                                 </button>
                                 <button
-                                  v-if="(f.suministros_negativos_count ?? 0) > 0 && f.id_asignacion != null"
+                                  v-if="negativosTipo1Fila(f) > 0 && f.id_asignacion != null"
                                   type="button"
-                                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold cursor-pointer transition"
-                                  :disabled="Boolean(limpiandoFila[keyFila(t.id_wbs, f.id_asignacion)]) || limpiandoTodo"
-                                  title="Guardar suministros vía HTTP para eliminar ID negativo"
+                                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold cursor-pointer disabled:cursor-not-allowed transition"
+                                  :disabled="bloquearPeticionesAryve || Boolean(limpiandoFila[keyFila(t.id_wbs, f.id_asignacion)]) || limpiandoTodo"
+                                  title="Depurar solo insumos negativos de Tipo 1"
                                   @click="limpiarFila(t, f)"
                                 >
                                   <Loader2 v-if="limpiandoFila[keyFila(t.id_wbs, f.id_asignacion)]" :size="10" class="animate-spin" />
                                   <Sparkles v-else :size="10" />
-                                  <span>Limpiar</span>
+                                  <span>Limpiar Tipo 1 ({{ negativosTipo1Fila(f) }})</span>
                                 </button>
+                                <span
+                                  v-else-if="(f.suministros_negativos_count ?? 0) > 0"
+                                  class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[10px] font-semibold"
+                                  title="Esta fila solo contiene insumos que no son Tipo 1 y no se depuran"
+                                >
+                                  Sin Tipo 1
+                                </span>
                               </div>
 
                               <div
@@ -1821,6 +2026,12 @@ onBeforeUnmount(() => {
                                   <div class="flex items-center gap-1.5 min-w-0">
                                     <span class="font-mono font-bold text-rose-700 shrink-0">ID {{ sn.id }}</span>
                                     <span class="px-1 py-0.5 rounded bg-cyan-50 text-cyan-700 font-mono font-semibold shrink-0">{{ sn.clave }}</span>
+                                    <span
+                                      class="px-1 py-0.5 rounded text-[9px] font-semibold shrink-0"
+                                      :class="esInsumoTipo1(sn.clave, sn.es_tipo_1) ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'"
+                                    >
+                                      {{ esInsumoTipo1(sn.clave, sn.es_tipo_1) ? 'Tipo 1' : `Tipo ${tipoInsumoDigito(sn.clave, sn.tipo_insumo) || '?'}` }}
+                                    </span>
                                     <span class="truncate">{{ sn.nombre }}</span>
                                   </div>
                                   <span class="font-mono text-slate-500 shrink-0">{{ fmtQty(sn.cantidad) }} {{ sn.unidad }}</span>
@@ -1933,15 +2144,15 @@ onBeforeUnmount(() => {
                               <ChevronRight v-else :size="10" />
                             </button>
                             <button
-                              v-if="(f.suministros_negativos_count ?? 0) > 0 && f.id_asignacion != null"
+                              v-if="negativosTipo1Fila(f) > 0 && f.id_asignacion != null"
                               type="button"
-                              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold cursor-pointer disabled:opacity-50"
-                              :disabled="Boolean(limpiandoFila[keyFila(t.id_wbs, f.id_asignacion)]) || limpiandoTodo"
+                              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                              :disabled="bloquearPeticionesAryve || Boolean(limpiandoFila[keyFila(t.id_wbs, f.id_asignacion)]) || limpiandoTodo"
                               @click="limpiarFila(t, f)"
                             >
                               <Loader2 v-if="limpiandoFila[keyFila(t.id_wbs, f.id_asignacion)]" :size="10" class="animate-spin" />
                               <Sparkles v-else :size="10" />
-                              <span>Limpiar</span>
+                              <span>Tipo 1 ({{ negativosTipo1Fila(f) }})</span>
                             </button>
                           </div>
                         </div>
@@ -1995,7 +2206,7 @@ onBeforeUnmount(() => {
     <!-- Modal elegante de confirmación de limpieza (desktop centrado / móvil bottom-sheet) -->
     <Teleport to="body">
       <div
-        v-if="modalLimpiarAbierto && resultado"
+        v-if="modalLimpiarAbierto"
         class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/45 backdrop-blur-[2px]"
         role="dialog"
         aria-modal="true"
@@ -2012,17 +2223,17 @@ onBeforeUnmount(() => {
               </div>
               <div class="min-w-0">
                 <h3 class="text-base font-bold text-slate-900 leading-tight">
-                  Limpiar negativos
+                  Limpiar negativos (Solo Tipo 1)
                 </h3>
                 <p class="text-xs text-slate-500 mt-1 leading-relaxed">
-                  Se guardarán los suministros en Aryve para convertir los IDs negativos en positivos.
+                  Solo se depurarán las asignaciones con insumos negativos de <strong>Tipo 1</strong> (claves 1xxxxxx) en Aryve.
                 </p>
               </div>
             </div>
 
             <div class="grid grid-cols-3 gap-2 text-center">
               <div class="rounded-xl bg-slate-50 border border-slate-200/70 py-2.5 px-2">
-                <p class="text-sm font-bold text-slate-900 truncate">{{ resultado.obra.clave }}</p>
+                <p class="text-sm font-bold text-slate-900 truncate">{{ modalLimpiarObra.clave }}</p>
                 <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mt-0.5">Obra</p>
               </div>
               <div class="rounded-xl bg-sky-50/70 border border-sky-200/70 py-2.5 px-2">

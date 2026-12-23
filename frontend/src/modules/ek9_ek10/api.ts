@@ -219,6 +219,7 @@ export function postPrepararPuffy(payload: {
   numero: number
   obra: string
   items: Array<{ insumo: string; cantidad: number; partida: string }>
+  texto_libre?: string
   contratacion?: string
   solicitante?: string
 }): Promise<PuffyPrepararResponse> {

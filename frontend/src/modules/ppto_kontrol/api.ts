@@ -16,6 +16,8 @@ export interface SuministroNegativo {
   unidad: string
   cantidad: number
   importe: number
+  tipo_insumo?: number
+  es_tipo_1?: boolean
 }
 
 export interface FilaKontrol {
@@ -32,6 +34,7 @@ export interface FilaKontrol {
   costo_por_asignar: number
   total_suministros?: number
   suministros_negativos_count?: number
+  suministros_negativos_tipo1_count?: number
   suministros_negativos?: SuministroNegativo[]
   flags: string[]
 }
@@ -49,6 +52,7 @@ export interface TarjetaKontrol {
   tiene_anomalia: boolean
   motivos: string[]
   total_suministros_negativos?: number
+  total_suministros_negativos_tipo1?: number
   monto_negativo: number
   filas: FilaKontrol[]
 }
@@ -65,6 +69,7 @@ export interface EscanearPptoKontrolResponse {
     total_fraccionadas: number
     total_anomalias: number
     total_suministros_negativos?: number
+    total_suministros_negativos_tipo1?: number
     monto_negativo_total: number
   }
   tarjetas: TarjetaKontrol[]
@@ -184,11 +189,23 @@ export async function fetchHistorialObra(clave: string, dias = 30): Promise<Resu
 }
 
 export interface DetalleGuardado extends ResumenDiaObra {
+  id_obra?: number | null
+  id_tabulador?: number | null
   detalle: {
     id_wbs: number
     codigo: string
     nombre: string
-    negativos: { fila: number; tipo_kontrol: string; id: number | null; clave: string; nombre: string; cantidad: number; importe: number }[]
+    negativos: {
+      fila: number
+      id_asignacion?: number | null
+      id_tabulador?: number | null
+      tipo_kontrol: string
+      id: number | null
+      clave: string
+      nombre: string
+      cantidad: number
+      importe: number
+    }[]
   }[]
   corregidos?: InsumoCorregido[]
 }
@@ -205,7 +222,8 @@ export async function fetchDetalleGuardado(clave: string): Promise<DetalleGuarda
 
 export interface ObjetivoLimpieza {
   id_wbs: number
-  id_asignacion: number
+  id_asignacion?: number | null
+  fila?: number | null
   id_tabulador?: number | null
   codigo?: string
   nombre?: string

@@ -47,7 +47,7 @@ const DIAS_SEMANA = [
 ]
 
 const HORAS_RAPIDAS = ['08:00', '09:00', '13:00', '18:00', '21:00']
-const moduloPausado = true
+const bloquearPeticionesAryve = true
 
 const cargando = ref(true)
 const guardando = ref(false)
@@ -213,6 +213,7 @@ function agendarGuardado(inmediato = false) {
 }
 
 function toggleActivo() {
+  if (bloquearPeticionesAryve) return
   activo.value = !activo.value
   agendarGuardado(true)
 }
@@ -285,6 +286,7 @@ function setDiasPreset(preset: 'lv' | 'todos') {
 }
 
 async function lanzarAhora() {
+  if (bloquearPeticionesAryve) return
   if (accionando.value || obrasSeleccionadas.value.length === 0) return
   accionando.value = true
   errorMsg.value = ''
@@ -434,7 +436,9 @@ onBeforeUnmount(() => {
             type="button"
             role="switch"
             :aria-checked="activo"
-            class="flex-1 sm:flex-initial inline-flex items-center justify-between sm:justify-center gap-2.5 px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer"
+            :disabled="bloquearPeticionesAryve"
+            title="Activación automática bloqueada temporalmente mientras se optimiza la auditoría"
+            class="flex-1 sm:flex-initial inline-flex items-center justify-between sm:justify-center gap-2.5 px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             :class="
               activo
                 ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800 hover:bg-emerald-50'
@@ -458,13 +462,14 @@ onBeforeUnmount(() => {
           <button
             v-if="!ejecucion.en_curso"
             type="button"
-            :disabled="moduloPausado || accionando || obrasSeleccionadas.length === 0"
+            :disabled="bloquearPeticionesAryve || accionando || obrasSeleccionadas.length === 0"
+            title="Ejecución bloqueada temporalmente mientras se optimiza la auditoría"
             class="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer shadow-xs"
             @click="lanzarAhora"
           >
             <Loader2 v-if="accionando" :size="14" class="animate-spin" />
             <Play v-else :size="14" />
-            <span>{{ moduloPausado ? 'En pausa' : 'Ejecutar ahora' }}</span>
+            <span>Ejecutar ahora</span>
           </button>
           <button
             v-else

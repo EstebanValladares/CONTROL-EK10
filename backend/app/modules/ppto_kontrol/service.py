@@ -15,6 +15,11 @@ from requests.adapters import HTTPAdapter
 import urllib3
 
 from app.core.aryve_client import get_aryve_credentials
+from app.modules.ppto_kontrol.telemetria import (
+    TELEMETRIA,
+    CircuitoAbiertoError,
+    LoteAbortadoError,
+)
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -214,14 +219,43 @@ def _es_suministro_negativo(s: dict[str, Any]) -> bool:
     return (sid is not None and int(sid) < 0) or scant < 0 or simp < 0
 
 
+def _tipo_insumo_suministro(s: dict[str, Any]) -> int:
+    """Detecta el tipo de insumo (1=Materiales, 2=MO, 3=Indirectos, 4=Subcontratos, 5=Otros)."""
+    ins = s.get("Insumo") if isinstance(s.get("Insumo"), dict) else {}
+    for raw_tipo in (
+        s.get("IdTipoInsumo"),
+        ins.get("IdTipoInsumo"),
+        (ins.get("TipoInsumo") or {}).get("ID") if isinstance(ins.get("TipoInsumo"), dict) else None,
+        (ins.get("TipoInsumo") or {}).get("Clave") if isinstance(ins.get("TipoInsumo"), dict) else None,
+        (s.get("TipoInsumo") or {}).get("ID") if isinstance(s.get("TipoInsumo"), dict) else None,
+        (s.get("TipoInsumo") or {}).get("Clave") if isinstance(s.get("TipoInsumo"), dict) else None,
+    ):
+        if raw_tipo is not None and str(raw_tipo).strip().isdigit():
+            val = int(str(raw_tipo).strip())
+            if val > 0:
+                return val
+
+    clave = str(ins.get("Clave") or s.get("Clave") or "").strip()
+    if clave and clave[0].isdigit():
+        return int(clave[0])
+    return 0
+
+
+def _es_insumo_tipo_1(s: dict[str, Any]) -> bool:
+    return _tipo_insumo_suministro(s) == 1
+
+
 def _evaluar_tarjeta(
     session: requests.Session,
     tarjeta: dict[str, Any],
     id_tabulador: int,
 ) -> dict[str, Any] | None:
     id_wbs = tarjeta["id_wbs"]
+    ref_tarjeta = str(tarjeta.get("codigo") or id_wbs)
+    TELEMETRIA.esperar_permiso_peticion()
     r_all = None
     for intento in range(2):
+        t_req = time.perf_counter()
         try:
             r_all = session.post(
                 f"{ARYVE_BASE}/base/scco/PresupuestoKontroTarjetasAsignacion/GetBP/GetAll",
@@ -229,8 +263,34 @@ def _evaluar_tarjeta(
                 headers=_base_headers({"x-ek-page-id": "PptoKontrol"}),
                 timeout=(10, 20),
             )
+            TELEMETRIA.registrar_peticion(
+                metodo="POST",
+                endpoint="GetAll",
+                latencia_ms=(time.perf_counter() - t_req) * 1000.0,
+                status_http=r_all.status_code,
+                referencia=ref_tarjeta,
+            )
             break
-        except requests.RequestException:
+        except requests.Timeout as exc:
+            TELEMETRIA.registrar_peticion(
+                metodo="POST",
+                endpoint="GetAll",
+                latencia_ms=(time.perf_counter() - t_req) * 1000.0,
+                referencia=ref_tarjeta,
+                es_timeout=True,
+                error_msg=str(exc),
+            )
+            if intento == 1:
+                return None
+            time.sleep(0.3)
+        except requests.RequestException as exc:
+            TELEMETRIA.registrar_peticion(
+                metodo="POST",
+                endpoint="GetAll",
+                latencia_ms=(time.perf_counter() - t_req) * 1000.0,
+                referencia=ref_tarjeta,
+                error_msg=str(exc),
+            )
             if intento == 1:
                 return None
             time.sleep(0.3)
@@ -248,6 +308,7 @@ def _evaluar_tarjeta(
     filas_detalle: list[dict[str, Any]] = []
     motivos: list[str] = []
     total_suministros_negativos = 0
+    total_suministros_negativos_tipo1 = 0
 
     for idx, row in enumerate(rows, start=1):
         cantidad = float(row.get("Cantidad") or 0.0)
@@ -265,6 +326,7 @@ def _evaluar_tarjeta(
         total_suministros_fila = 0
 
         if id_asignacion is not None:
+            TELEMETRIA.esperar_permiso_peticion()
             sum_param = _encode_param({
                 "param0": id_asignacion,
                 "param1": id_tipo_kontrol,
@@ -275,6 +337,7 @@ def _evaluar_tarjeta(
             })
             r_sum = None
             for intento in range(2):
+                t_req = time.perf_counter()
                 try:
                     r_sum = session.get(
                         f"{ARYVE_BASE}/base/scco/PresupuestoKontroTarjetasAsignacion/Get/GetSuministros/{sum_param}",
@@ -284,8 +347,35 @@ def _evaluar_tarjeta(
                         }),
                         timeout=(10, 20),
                     )
+                    TELEMETRIA.registrar_peticion(
+                        metodo="GET",
+                        endpoint="GetSuministros",
+                        latencia_ms=(time.perf_counter() - t_req) * 1000.0,
+                        status_http=r_sum.status_code,
+                        referencia=f"{ref_tarjeta} #{idx}",
+                    )
                     break
-                except requests.RequestException:
+                except requests.Timeout as exc:
+                    TELEMETRIA.registrar_peticion(
+                        metodo="GET",
+                        endpoint="GetSuministros",
+                        latencia_ms=(time.perf_counter() - t_req) * 1000.0,
+                        referencia=f"{ref_tarjeta} #{idx}",
+                        es_timeout=True,
+                        error_msg=str(exc),
+                    )
+                    if intento == 1:
+                        r_sum = None
+                    else:
+                        time.sleep(0.3)
+                except requests.RequestException as exc:
+                    TELEMETRIA.registrar_peticion(
+                        metodo="GET",
+                        endpoint="GetSuministros",
+                        latencia_ms=(time.perf_counter() - t_req) * 1000.0,
+                        referencia=f"{ref_tarjeta} #{idx}",
+                        error_msg=str(exc),
+                    )
                     if intento == 1:
                         r_sum = None
                     else:
@@ -303,6 +393,7 @@ def _evaluar_tarjeta(
                     if _es_suministro_negativo(s):
                         ins = s.get("Insumo") or {}
                         um = s.get("UnidadMedida") or (ins.get("UnidadMedida") if isinstance(ins, dict) else None) or {}
+                        tipo_ins = _tipo_insumo_suministro(s)
                         suministros_negativos.append({
                             "id": sid,
                             "clave": str(ins.get("Clave") or "").strip(),
@@ -310,12 +401,16 @@ def _evaluar_tarjeta(
                             "unidad": str(um.get("Clave") or um.get("Nombre") or "").strip(),
                             "cantidad": round(scant, 6),
                             "importe": round(simp, 2),
+                            "tipo_insumo": tipo_ins,
+                            "es_tipo_1": tipo_ins == 1,
                         })
 
+        suministros_tipo1_count = sum(1 for sn in suministros_negativos if sn.get("es_tipo_1"))
         flags_fila: list[str] = []
         if suministros_negativos:
             flags_fila.append("SUMINISTROS_NEGATIVOS")
             total_suministros_negativos += len(suministros_negativos)
+            total_suministros_negativos_tipo1 += suministros_tipo1_count
             etiqueta = f"#{idx} {tipo_kontrol or 'CONTRATO'}: {len(suministros_negativos)} en negativo"
             motivos.append(etiqueta)
 
@@ -333,6 +428,7 @@ def _evaluar_tarjeta(
             "costo_por_asignar": round(costo_por_asignar, 2),
             "total_suministros": total_suministros_fila,
             "suministros_negativos_count": len(suministros_negativos),
+            "suministros_negativos_tipo1_count": suministros_tipo1_count,
             "suministros_negativos": suministros_negativos,
             "flags": flags_fila,
         })
@@ -351,6 +447,7 @@ def _evaluar_tarjeta(
         "tiene_anomalia": tiene_anomalia,
         "motivos": motivos,
         "total_suministros_negativos": total_suministros_negativos,
+        "total_suministros_negativos_tipo1": total_suministros_negativos_tipo1,
         "monto_negativo": float(total_suministros_negativos),
         "filas": filas_detalle,
     }
@@ -412,24 +509,33 @@ def escanear_ppto_kontrol_sync(
 
         evaluadas: list[dict[str, Any]] = []
         procesadas = 0
-        with ThreadPoolExecutor(max_workers=SCAN_WORKERS) as pool:
-            futs = [pool.submit(_evaluar_tarjeta, session, t, id_tabulador) for t in tarjetas]
-            for fut in as_completed(futs):
-                procesadas += 1
-                try:
-                    res = fut.result()
-                except Exception:
-                    res = None
-                if res is not None:
-                    evaluadas.append(res)
-                if SCAN_DELAY_SECONDS > 0:
-                    time.sleep(SCAN_DELAY_SECONDS)
-                if progress_cb and (procesadas % 5 == 0 or procesadas == total_tarjetas):
-                    progress_cb(
-                        procesadas,
-                        total_tarjetas,
-                        f"Escaneando {obra['clave']}: {procesadas}/{total_tarjetas} tarjetas...",
-                    )
+        TELEMETRIA.iniciar_lote("escaneo", obra["clave"], total_tarjetas, SCAN_WORKERS)
+        try:
+            with ThreadPoolExecutor(max_workers=SCAN_WORKERS) as pool:
+                for t in tarjetas:
+                    TELEMETRIA.esperar_permiso_peticion()
+                    TELEMETRIA.enter_hilo()
+                    try:
+                        res = pool.submit(_evaluar_tarjeta, session, t, id_tabulador).result()
+                    finally:
+                        TELEMETRIA.exit_hilo()
+                    procesadas += 1
+                    TELEMETRIA.actualizar_progreso(procesadas, total_tarjetas)
+                    if res is not None:
+                        evaluadas.append(res)
+                    pausa_s = max(SCAN_DELAY_SECONDS, TELEMETRIA.calcular_pausa_adaptativa_s(es_limpieza=False))
+                    if pausa_s > 0:
+                        time.sleep(pausa_s)
+                    if progress_cb and (procesadas % 5 == 0 or procesadas == total_tarjetas):
+                        progress_cb(
+                            procesadas,
+                            total_tarjetas,
+                            f"Escaneando {obra['clave']}: {procesadas}/{total_tarjetas} tarjetas...",
+                        )
+            TELEMETRIA.finalizar_lote(f"Escaneo completado ({procesadas}/{total_tarjetas})")
+        except (CircuitoAbiertoError, LoteAbortadoError) as exc:
+            TELEMETRIA.finalizar_lote(f"Detenido: {exc}")
+            raise
 
         # Orden natural por código WBS (ej. 1.2.1.3)
         def _sort_key(item: dict[str, Any]) -> tuple[int, ...]:
@@ -443,6 +549,7 @@ def escanear_ppto_kontrol_sync(
         total_fraccionadas = sum(1 for x in evaluadas if x["fraccionada"])
         total_anomalias = sum(1 for x in evaluadas if x["tiene_anomalia"])
         total_suministros_negativos = sum(x["total_suministros_negativos"] for x in evaluadas)
+        total_suministros_negativos_tipo1 = sum(x.get("total_suministros_negativos_tipo1", 0) for x in evaluadas)
 
         resultado = {
             "ok": True,
@@ -457,6 +564,7 @@ def escanear_ppto_kontrol_sync(
                 "total_fraccionadas": total_fraccionadas,
                 "total_anomalias": total_anomalias,
                 "total_suministros_negativos": total_suministros_negativos,
+                "total_suministros_negativos_tipo1": total_suministros_negativos_tipo1,
                 "monto_negativo_total": float(total_suministros_negativos),
             },
             "tarjetas": evaluadas,
@@ -501,7 +609,8 @@ def _fetch_suministros(
 
 def limpiar_negativos_asignacion_sync(
     id_wbs: int,
-    id_asignacion: int,
+    id_asignacion: int | None = None,
+    fila: int | None = None,
     id_tabulador: int | None = None,
     id_obra: int | None = None,
     aryve_user: str = "",
@@ -509,14 +618,13 @@ def limpiar_negativos_asignacion_sync(
     session: requests.Session | None = None,
     verificar: bool = True,
     negativos_antes_hint: int | None = None,
+    solo_tipo_1: bool = True,
 ) -> dict[str, Any]:
     """Limpia los suministros negativos (ID < 0) de una asignación vía SaveSuministros HTTP.
 
-    Flujo rápido (3 llamadas en lote / 4-5 con verificación individual):
-      1. POST GetBP/GetAll  → obtiene el objeto base de la asignación.
-      2. GET  GetSuministros (param2=false) → obtiene los suministros editables.
-      3. PUT  Get/SaveSuministros/ → persiste los suministros y les asigna ID positivo.
-      4. (Opcional) GET GetSuministros (param2=true) → verifica cuántos negativos quedan.
+    Por defecto (`solo_tipo_1=True`) únicamente depura asignaciones que tengan insumos
+    negativos de TIPO 1 (Materiales, clave 1xxxxxx); si una asignación no tiene ningún
+    negativo de Tipo 1, se omite sin enviar SaveSuministros.
     """
     t0 = time.perf_counter()
     if session is None:
@@ -533,12 +641,22 @@ def limpiar_negativos_asignacion_sync(
 
     rows = r_all.json() or []
     target_row: dict[str, Any] | None = None
-    for r in rows:
-        if r.get("ID") is not None and int(r["ID"]) == int(id_asignacion):
-            target_row = r
-            break
+    if id_asignacion is not None:
+        for r in rows:
+            if r.get("ID") is not None and int(r["ID"]) == int(id_asignacion):
+                target_row = r
+                break
+    elif fila is not None and 1 <= int(fila) <= len(rows):
+        target_row = rows[int(fila) - 1]
+    elif len(rows) == 1:
+        target_row = rows[0]
+
     if target_row is None:
-        raise LookupError(f"No se encontró la asignación {id_asignacion} en la tarjeta WBS {id_wbs}.")
+        raise LookupError(f"No se encontró la asignación {id_asignacion or f'fila {fila}'} en la tarjeta WBS {id_wbs}.")
+
+    id_asignacion_real = int(target_row.get("ID") or id_asignacion or 0)
+    if not id_asignacion_real:
+        raise LookupError(f"La asignación en la tarjeta WBS {id_wbs} no tiene ID válido.")
 
     id_tipo_kontrol = int(target_row.get("IdTipoKontrol") or 1)
     tab_id = int(id_tabulador or target_row.get("IdTabulador") or 0)
@@ -557,24 +675,49 @@ def limpiar_negativos_asignacion_sync(
     if not tab_id:
         tab_id = 1
 
-    # 1. Contar negativos antes solo si no viene hint del escáner
-    if negativos_antes_hint is not None:
-        negativos_antes = int(negativos_antes_hint)
-    elif verificar:
-        sum_antes_scan = _fetch_suministros(session, int(id_asignacion), id_tipo_kontrol, int(id_wbs), tab_id, param2=True)
-        negativos_antes = sum(1 for s in sum_antes_scan if _es_suministro_negativo(s))
-    else:
-        negativos_antes = 0
+    def _es_objetivo_depurable(s: dict[str, Any]) -> bool:
+        if not _es_suministro_negativo(s):
+            return False
+        return _es_insumo_tipo_1(s) if solo_tipo_1 else True
 
-    # 2. Leer suministros como lo hace el modal Detalles (param2=False)
-    sum_edit = _fetch_suministros(session, int(id_asignacion), id_tipo_kontrol, int(id_wbs), tab_id, param2=False)
+    # 1. Leer suministros editables (param2=False)
+    sum_edit = _fetch_suministros(session, id_asignacion_real, id_tipo_kontrol, int(id_wbs), tab_id, param2=False)
     if not sum_edit:
         raise RuntimeError(
-            f"GetSuministros devolvió 0 insumos para asignación {id_asignacion} (tabulador {tab_id}). "
+            f"GetSuministros devolvió 0 insumos para asignación {id_asignacion_real} (tabulador {tab_id}). "
             "No se envió SaveSuministros para evitar guardar vacío."
         )
 
+    # 2. Contar negativos depurables (solo Tipo 1 por defecto)
+    if negativos_antes_hint is not None:
+        negativos_antes = int(negativos_antes_hint)
+    elif verificar:
+        sum_antes_scan = _fetch_suministros(session, id_asignacion_real, id_tipo_kontrol, int(id_wbs), tab_id, param2=True)
+        negativos_antes = sum(1 for s in sum_antes_scan if _es_objetivo_depurable(s))
+    else:
+        negativos_antes = sum(1 for s in sum_edit if _es_objetivo_depurable(s))
+
+    # Regla de seguridad: si solo_tipo_1 está activo y esta asignación no tiene negativos Tipo 1, omitir PUT
+    if solo_tipo_1:
+        tiene_tipo1_en_edit = any(_es_objetivo_depurable(s) for s in sum_edit)
+        if negativos_antes == 0 and not tiene_tipo1_en_edit:
+            TELEMETRIA.registrar_omitida_tipo1(f"WBS {id_wbs}")
+            return {
+                "ok": True,
+                "verificado": verificar,
+                "omitido_sin_tipo1": True,
+                "id_wbs": int(id_wbs),
+                "id_asignacion": id_asignacion_real,
+                "http_status": 200,
+                "suministros_guardados": 0,
+                "negativos_antes": 0,
+                "negativos_despues": 0 if verificar else None,
+                "resueltos": 0,
+                "duracion_segundos": round(time.perf_counter() - t0, 2),
+            }
+
     # 3. Construir payload de SaveSuministros (mismo formato que el PUT del navegador)
+    TELEMETRIA.esperar_permiso_peticion()
     payload = dict(target_row)
     payload["IdTabulador"] = tab_id
     payload["Suministros"] = sum_edit
@@ -582,27 +725,56 @@ def limpiar_negativos_asignacion_sync(
     payload["TrackChanges"] = True
     payload["suministrable"] = True
 
-    r_save = session.put(
-        f"{ARYVE_BASE}/base/scco/PresupuestoKontroTarjetasAsignacion/Get/SaveSuministros/",
-        data=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
-        headers=_base_headers({
-            "x-ek-page-id": "PptoKontrol",
-            "content-type": "text/plain;charset=UTF-8",
-            "origin": "https://suite.ekloud.net:1445",
-        }),
-        timeout=30,
-    )
+    t_put = time.perf_counter()
+    try:
+        r_save = session.put(
+            f"{ARYVE_BASE}/base/scco/PresupuestoKontroTarjetasAsignacion/Get/SaveSuministros/",
+            data=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+            headers=_base_headers({
+                "x-ek-page-id": "PptoKontrol",
+                "content-type": "text/plain;charset=UTF-8",
+                "origin": "https://suite.ekloud.net:1445",
+            }),
+            timeout=30,
+        )
+        TELEMETRIA.registrar_peticion(
+            metodo="PUT",
+            endpoint="SaveSuministros",
+            latencia_ms=(time.perf_counter() - t_put) * 1000.0,
+            status_http=r_save.status_code,
+            referencia=f"WBS {id_wbs} / Asig {id_asignacion_real}",
+            es_save_put=True,
+        )
+    except requests.Timeout as exc:
+        TELEMETRIA.registrar_peticion(
+            metodo="PUT",
+            endpoint="SaveSuministros",
+            latencia_ms=(time.perf_counter() - t_put) * 1000.0,
+            referencia=f"WBS {id_wbs} / Asig {id_asignacion_real}",
+            es_timeout=True,
+            error_msg=str(exc),
+        )
+        raise
+    except requests.RequestException as exc:
+        TELEMETRIA.registrar_peticion(
+            metodo="PUT",
+            endpoint="SaveSuministros",
+            latencia_ms=(time.perf_counter() - t_put) * 1000.0,
+            referencia=f"WBS {id_wbs} / Asig {id_asignacion_real}",
+            error_msg=str(exc),
+        )
+        raise
     if r_save.status_code != 200:
         raise RuntimeError(
-            f"SaveSuministros falló para asignación {id_asignacion} (HTTP {r_save.status_code}): "
+            f"SaveSuministros falló para asignación {id_asignacion_real} (HTTP {r_save.status_code}): "
             f"{(r_save.text or '')[:300]}"
         )
 
     # 4. Verificación individual opcional (en lote se prefiere un solo re-escaneo al final)
     negativos_despues: int | None
     if verificar:
-        sum_despues_scan = _fetch_suministros(session, int(id_asignacion), id_tipo_kontrol, int(id_wbs), tab_id, param2=True)
-        negativos_despues = sum(1 for s in sum_despues_scan if _es_suministro_negativo(s))
+        sum_despues_scan = _fetch_suministros(session, id_asignacion_real, id_tipo_kontrol, int(id_wbs), tab_id, param2=True)
+        negativos_despues = sum(1 for s in sum_despues_scan if _es_objetivo_depurable(s))
         resueltos = max(0, negativos_antes - negativos_despues)
         ok = negativos_despues == 0
     else:
@@ -620,7 +792,7 @@ def limpiar_negativos_asignacion_sync(
         "ok": ok,
         "verificado": verificar,
         "id_wbs": int(id_wbs),
-        "id_asignacion": int(id_asignacion),
+        "id_asignacion": id_asignacion_real,
         "http_status": r_save.status_code,
         "suministros_guardados": len(sum_edit),
         "negativos_antes": negativos_antes,
@@ -666,7 +838,10 @@ def limpiar_negativos_obra_sync(
 
     def _run_one(obj: dict[str, Any]) -> dict[str, Any]:
         id_wbs = int(obj["id_wbs"])
-        id_asignacion = int(obj["id_asignacion"])
+        raw_asig = obj.get("id_asignacion")
+        id_asignacion = int(raw_asig) if raw_asig is not None else None
+        raw_fila = obj.get("fila")
+        fila = int(raw_fila) if raw_fila is not None else None
         id_tabulador = obj.get("id_tabulador")
         codigo = str(obj.get("codigo") or id_wbs)
         nombre = str(obj.get("nombre") or "")
@@ -675,6 +850,7 @@ def limpiar_negativos_obra_sync(
             res = limpiar_negativos_asignacion_sync(
                 id_wbs=id_wbs,
                 id_asignacion=id_asignacion,
+                fila=fila,
                 id_tabulador=int(id_tabulador) if id_tabulador else None,
                 id_obra=id_obra,
                 session=session,
@@ -700,23 +876,37 @@ def limpiar_negativos_obra_sync(
     if progress_cb:
         progress_cb(0, total, f"Limpiando {total} asignación(es) con {workers} hilo(s)...")
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futs = [pool.submit(_run_one, obj) for obj in objetivos]
-        for fut in as_completed(futs):
-            res = fut.result()
-            procesadas += 1
-            detalles.append(res)
-            if res.get("ok"):
-                limpiadas += 1
-                resueltos_total += int(res.get("resueltos") or 0)
-            else:
-                fallidas += 1
-            if progress_cb and (procesadas % 3 == 0 or procesadas == total):
-                progress_cb(
-                    procesadas,
-                    total,
-                    f"Limpiando ({procesadas}/{total})...",
-                )
+    TELEMETRIA.iniciar_lote("limpieza", str(id_obra or ""), total, workers)
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for obj in objetivos:
+                TELEMETRIA.esperar_permiso_peticion()
+                TELEMETRIA.enter_hilo()
+                try:
+                    res = pool.submit(_run_one, obj).result()
+                finally:
+                    TELEMETRIA.exit_hilo()
+                procesadas += 1
+                TELEMETRIA.actualizar_progreso(procesadas, total)
+                detalles.append(res)
+                if res.get("ok"):
+                    limpiadas += 1
+                    resueltos_total += int(res.get("resueltos") or 0)
+                else:
+                    fallidas += 1
+                pausa_s = TELEMETRIA.calcular_pausa_adaptativa_s(es_limpieza=True)
+                if pausa_s > 0 and procesadas < total:
+                    time.sleep(pausa_s)
+                if progress_cb and (procesadas % 3 == 0 or procesadas == total):
+                    progress_cb(
+                        procesadas,
+                        total,
+                        f"Limpiando ({procesadas}/{total})...",
+                    )
+        TELEMETRIA.finalizar_lote(f"Limpieza completada ({limpiadas}/{total})")
+    except (CircuitoAbiertoError, LoteAbortadoError) as exc:
+        TELEMETRIA.finalizar_lote(f"Detenido: {exc}")
+        raise
 
     if id_obra:
         _SCAN_CACHE.pop(int(id_obra), None)

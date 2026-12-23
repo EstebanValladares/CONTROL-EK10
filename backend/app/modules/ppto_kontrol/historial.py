@@ -41,6 +41,8 @@ def _detalle_negativos(tarjetas: list[dict[str, Any]]) -> list[dict[str, Any]]:
             for s in f.get("suministros_negativos", []) or []:
                 negs.append({
                     "fila": f.get("fila"),
+                    "id_asignacion": f.get("id_asignacion"),
+                    "id_tabulador": f.get("id_tabulador"),
                     "tipo_kontrol": f.get("tipo_kontrol"),
                     "id": s.get("id"),
                     "clave": s.get("clave"),
@@ -127,6 +129,7 @@ def registrar_escaneo(resultado: dict[str, Any]) -> dict[str, Any] | None:
             "clave": clave,
             "nombre": obra.get("nombre", ""),
             "id_obra": obra.get("id_obra"),
+            "id_tabulador": resultado.get("id_tabulador"),
             "fecha": fecha,
             "fecha_escaneo": resultado.get("fecha_escaneo"),
             "duracion_segundos": resultado.get("duracion_segundos"),

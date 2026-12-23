@@ -1,10 +1,12 @@
 """Router FastAPI para auditoría en vivo de Presupuesto Kontrol."""
 import asyncio
+import json
 import time
 import uuid
 from typing import Any
 
 from fastapi import APIRouter, Cookie, Header, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.modules.login.service import (
@@ -19,6 +21,7 @@ from app.modules.ppto_kontrol.service import (
     limpiar_negativos_obra_sync,
     listar_obras_vigentes_sync,
 )
+from app.modules.ppto_kontrol.telemetria import TELEMETRIA
 
 router = APIRouter(prefix="/ppto-kontrol", tags=["ppto-kontrol"])
 
@@ -34,7 +37,8 @@ def _verificar_no_pausado() -> None:
 
 class LimpiarAsignacionRequest(BaseModel):
     id_wbs: int
-    id_asignacion: int
+    id_asignacion: int | None = None
+    fila: int | None = None
     id_tabulador: int | None = None
     id_obra: int | None = None
     negativos_antes: int | None = None
@@ -42,7 +46,8 @@ class LimpiarAsignacionRequest(BaseModel):
 
 class ObjetivoLimpieza(BaseModel):
     id_wbs: int
-    id_asignacion: int
+    id_asignacion: int | None = None
+    fila: int | None = None
     id_tabulador: int | None = None
     codigo: str = ""
     nombre: str = ""
@@ -252,6 +257,7 @@ async def post_limpiar_asignacion(
             limpiar_negativos_asignacion_sync,
             id_wbs=body.id_wbs,
             id_asignacion=body.id_asignacion,
+            fila=body.fila,
             id_tabulador=body.id_tabulador,
             id_obra=body.id_obra,
             aryve_user=u,
@@ -377,4 +383,95 @@ async def post_ejecutar_programacion_ppto_kontrol(
 
 @router.post("/programacion/detener")
 async def post_detener_programacion_ppto_kontrol() -> dict[str, Any]:
+    TELEMETRIA.abortar_lote()
     return await asyncio.to_thread(programador.detener_ejecucion)
+
+
+# ── Telemetría en vivo, Circuit Breaker y Control Remoto (Android / Web) ──
+
+
+class TelemetriaControlRequest(BaseModel):
+    accion: str  # pausar | reanudar | abortar | abrir_circuito | resetear_circuito
+    motivo: str | None = None
+
+
+class TelemetriaConfigRequest(BaseModel):
+    pausa_base_escaneo_s: float | None = None
+    pausa_base_limpieza_s: float | None = None
+    umbral_degradado_ms: float | None = None
+    umbral_critico_ms: float | None = None
+    umbral_errores_consecutivos: int | None = None
+
+
+@router.get("/telemetria")
+async def get_telemetria_ppto_kontrol(
+    ultimos_eventos: int = Query(default=40, ge=1, le=120),
+) -> dict[str, Any]:
+    return TELEMETRIA.snapshot(modulo_pausado=PPTO_KONTROL_PAUSADO, ultimos_eventos=ultimos_eventos)
+
+
+@router.get("/telemetria/calendario")
+async def get_telemetria_calendario(
+    dias: int = Query(default=60, ge=1, le=365),
+) -> dict[str, Any]:
+    items = await asyncio.to_thread(TELEMETRIA.obtener_calendario_dias, dias)
+    return {"dias": items}
+
+
+@router.get("/telemetria/stream")
+async def stream_telemetria_ppto_kontrol(
+    ultimos_eventos: int = Query(default=30, ge=1, le=120),
+) -> StreamingResponse:
+    async def _gen():
+        while True:
+            snap = TELEMETRIA.snapshot(
+                modulo_pausado=PPTO_KONTROL_PAUSADO,
+                ultimos_eventos=ultimos_eventos,
+            )
+            yield f"data: {json.dumps(snap, ensure_ascii=False)}\n\n"
+            await asyncio.sleep(1.0)
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/telemetria/control")
+async def post_control_telemetria(body: TelemetriaControlRequest) -> dict[str, Any]:
+    acc = (body.accion or "").strip().lower()
+    if acc == "pausar":
+        TELEMETRIA.pausar_lote()
+    elif acc == "reanudar":
+        TELEMETRIA.reanudar_lote()
+    elif acc == "abortar":
+        TELEMETRIA.abortar_lote()
+        await asyncio.to_thread(programador.detener_ejecucion)
+    elif acc == "abrir_circuito":
+        TELEMETRIA.abrir_circuito_manual(body.motivo or "Kill switch manual desde app")
+        await asyncio.to_thread(programador.detener_ejecucion)
+    elif acc == "resetear_circuito":
+        TELEMETRIA.resetear_circuito()
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Acción inválida. Usa: pausar, reanudar, abortar, abrir_circuito o resetear_circuito.",
+        )
+    return TELEMETRIA.snapshot(modulo_pausado=PPTO_KONTROL_PAUSADO)
+
+
+@router.put("/telemetria/config")
+async def put_config_telemetria(body: TelemetriaConfigRequest) -> dict[str, Any]:
+    TELEMETRIA.actualizar_config(
+        pausa_base_escaneo_s=body.pausa_base_escaneo_s,
+        pausa_base_limpieza_s=body.pausa_base_limpieza_s,
+        umbral_degradado_ms=body.umbral_degradado_ms,
+        umbral_critico_ms=body.umbral_critico_ms,
+        umbral_errores_consecutivos=body.umbral_errores_consecutivos,
+    )
+    return TELEMETRIA.snapshot(modulo_pausado=PPTO_KONTROL_PAUSADO)

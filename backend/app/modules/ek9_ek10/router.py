@@ -60,7 +60,8 @@ class PuffyPrepararItem(BaseModel):
 class PuffyPrepararRequest(BaseModel):
     numero: int
     obra: str = "EY0"
-    items: list[PuffyPrepararItem]
+    items: list[PuffyPrepararItem] = []
+    texto_libre: str | None = None
     contratacion: str = "MARY EK9_1"
     solicitante: str = "Yeudiel Esteban Richard Pérez"
 
@@ -287,6 +288,7 @@ async def puffy_preparar_requisicion(payload: PuffyPrepararRequest) -> dict[str,
             items=items,
             contratacion=payload.contratacion,
             solicitante=payload.solicitante,
+            texto_libre=payload.texto_libre,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -336,7 +338,6 @@ async def puffy_confirmar_requisicion(payload: PuffyConfirmarRequest) -> dict[st
     def _save_folio() -> tuple[dict[str, Any] | None, dict[str, Any]]:
         orden_actualizada = None
         if folio_final:
-            PuffyService.guardar_folio_fijo(payload.cc, payload.numero, folio=folio_final, requi_fija=True)
             with service._lock:
                 data = service.cargar_sesion()
                 target = next(
@@ -344,8 +345,17 @@ async def puffy_confirmar_requisicion(payload: PuffyConfirmarRequest) -> dict[st
                     None,
                 )
                 if target:
-                    target["REQUISICION_EK10"] = folio_final
-                    target["requi_fija_puffy"] = True
+                    req_actual = str(target.get("REQUISICION_EK10") or "").strip().upper()
+                    if req_actual and req_actual != folio_final:
+                        comp_actual = str(target.get("COMPLEMENTO") or "").strip().upper()
+                        if not comp_actual:
+                            target["COMPLEMENTO"] = folio_final
+                        elif folio_final not in [c.strip() for c in comp_actual.split(",")]:
+                            target["COMPLEMENTO"] = f"{comp_actual}, {folio_final}"
+                    else:
+                        target["REQUISICION_EK10"] = folio_final
+                        target["requi_fija_puffy"] = True
+                        PuffyService.guardar_folio_fijo(payload.cc, payload.numero, folio=folio_final, requi_fija=True)
 
                     # Detectar insumos de esta orden que NO se marcaron en la requisición
                     items_orden = [
@@ -374,11 +384,13 @@ async def puffy_confirmar_requisicion(payload: PuffyConfirmarRequest) -> dict[st
                         service.recalcular_estado_orden(target)
 
                     for d in items_orden:
-                        for k in ("ESTADO", "REQUISICION_EK10", "VERIFICADO_ARYVE"):
+                        for k in ("ESTADO", "REQUISICION_EK10", "COMPLEMENTO", "VERIFICADO_ARYVE"):
                             if target.get(k) is not None:
                                 d[k] = target.get(k)
                     service.guardar_sesion(data)
                     orden_actualizada = target
+                else:
+                    PuffyService.guardar_folio_fijo(payload.cc, payload.numero, folio=folio_final, requi_fija=True)
         drive_sync = _intentar_autosync_drive(orden_actualizada) if orden_actualizada else {"sincronizado": False}
         return orden_actualizada, drive_sync
 

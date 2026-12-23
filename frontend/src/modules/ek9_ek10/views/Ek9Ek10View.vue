@@ -12,8 +12,10 @@ import {
   Link2,
   Loader2,
   Lock,
+  MessageSquarePlus,
   RefreshCw,
   Search,
+  ShoppingCart,
   Sparkles,
   ThumbsUp,
   Trash2,
@@ -21,6 +23,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import { useAuthStore } from '../../login/store'
+import GenerarOcModal from '../components/GenerarOcModal.vue'
 import {
   fetchConsultarPresupuesto,
   fetchDriveEstado,
@@ -96,7 +99,13 @@ const errorMsg = ref('')
 
 const consultasPresupuesto = ref<Record<number, ConsultaPresupuestoState>>({})
 const puffyPorOrden = ref<Record<number, PuffyEstadoOrden>>({})
+const puffyModoLibre = ref<Record<number, boolean>>({})
+const puffyTextoLibre = ref<Record<number, string>>({})
 const editandoOc = ref<Record<number, boolean>>({})
+const editandoRequi = ref<Record<number, boolean>>({})
+const mostrarRequisExistentes = ref(false)
+const mostrarCompExistentes = ref(false)
+const mostrarModalOc = ref(false)
 
 let toastTimer: number | null = null
 
@@ -213,6 +222,86 @@ const marcadosEnOrdenActiva = computed(() =>
   detalleOrdenActiva.value.filter((d) => d.marcado_listo),
 )
 
+const requisicionesExistentes = computed(() => {
+  const mapa = new Map<string, { folio: string; numero: number; proveedor: string }>()
+  for (const o of ordenes.value) {
+    for (const raw of [o.REQUISICION_EK10, o.COMPLEMENTO]) {
+      for (const parte of String(raw || '').split(/[,;\s]+/)) {
+        const folio = parte.trim().toUpperCase()
+        if (!folio) continue
+        if (ordenActiva.value && o.NUMERO === ordenActiva.value.NUMERO) continue
+        if (!mapa.has(folio)) {
+          mapa.set(folio, { folio, numero: o.NUMERO, proveedor: o.NOMBRE || '' })
+        }
+      }
+    }
+  }
+  return Array.from(mapa.values())
+})
+
+function construirTextoBasePuffy(orden: Ek9Orden): string {
+  const obra = (orden.CC || 'EY0').trim().toUpperCase()
+  const solicitante = authStore.user?.nombre || 'Yeudiel Esteban Richard Pérez'
+  const items = detallePorNumero.value[orden.NUMERO] || []
+  const seleccionados = items.filter((d) => d.marcado_listo)
+  const fuente = seleccionados.length > 0 ? seleccionados : items
+
+  const lineas = [
+    'puedes hacer una requisicion',
+    `Obra: ${obra}, contratación MARY EK9_1 y a nombre de ${solicitante}`,
+  ]
+  for (const d of fuente) {
+    const cant = Number(d.FALTA_EN_ARYVE) > 0 ? Number(d.FALTA_EN_ARYVE) : Number(d.CANTIDAD || 0)
+    let partida = (d.partida_seleccionada || '').trim()
+    if (!partida && d.ESTATUS_FALTANTE) {
+      const m = String(d.ESTATUS_FALTANTE).match(/(\d+(?:\.\d+)+)/)
+      if (m) partida = m[1]
+    }
+    const cod = limpiarInsumoCodigo(d.INSUMO)
+    if (!cod) continue
+    lineas.push(partida ? `${cod}, ${cant}, ${partida}` : `${cod}, ${cant}`)
+  }
+  return lineas.join('\n')
+}
+
+function activarModoTextoLibre(orden: Ek9Orden, activo: boolean) {
+  puffyModoLibre.value[orden.NUMERO] = activo
+  if (activo && !(puffyTextoLibre.value[orden.NUMERO] || '').trim()) {
+    puffyTextoLibre.value[orden.NUMERO] = construirTextoBasePuffy(orden)
+  }
+}
+
+function prellenarTextoLibre(orden: Ek9Orden) {
+  puffyTextoLibre.value[orden.NUMERO] = construirTextoBasePuffy(orden)
+}
+
+async function asignarRequiExistente(orden: Ek9Orden, folio: string) {
+  mostrarRequisExistentes.value = false
+  editandoRequi.value[orden.NUMERO] = false
+  orden.REQUISICION_EK10 = folio
+  await actualizarOrden(orden, { REQUISICION_EK10: folio })
+  mostrarToast(`Requisición ${folio} vinculada a orden #${orden.NUMERO}`)
+}
+
+async function asignarCompExistente(orden: Ek9Orden, folio: string) {
+  mostrarCompExistentes.value = false
+  orden.COMPLEMENTO = folio
+  await actualizarOrden(orden, { COMPLEMENTO: folio })
+  mostrarToast(`Complemento ${folio} vinculado a orden #${orden.NUMERO}`)
+}
+
+async function onOcGeneradaDesdeModal(payload: { folio: string; mensaje: string }) {
+  mostrarModalOc.value = false
+  if (!ordenActiva.value) return
+  if (payload.folio) {
+    ordenActiva.value.ORDEN_COMPRA_EK10 = payload.folio
+    await actualizarOrden(ordenActiva.value, { ORDEN_COMPRA_EK10: payload.folio })
+    mostrarToast(`OC ${payload.folio} generada y asignada a #${ordenActiva.value.NUMERO}`)
+  } else {
+    mostrarToast(payload.mensaje || 'Orden de Compra generada en Aryve')
+  }
+}
+
 function badgeEstado(estado: string): { label: string; cls: string } {
   const est = (estado || '').toUpperCase()
   if (est === 'COMPLETA') {
@@ -232,6 +321,8 @@ function badgeEstado(estado: string): { label: string; cls: string } {
 
 function seleccionarOrden(num: number) {
   ordenSeleccionadaNum.value = num
+  mostrarRequisExistentes.value = false
+  mostrarCompExistentes.value = false
   vistaMovil.value = 'detalle'
 }
 
@@ -408,25 +499,36 @@ async function quitarPartida(item: Ek9DetalleItem) {
 }
 
 async function prepararConPuffy(orden: Ek9Orden) {
-  const itemsMarcados = (detallePorNumero.value[orden.NUMERO] || []).filter((d) => d.marcado_listo)
-  if (itemsMarcados.length === 0) {
-    errorMsg.value = 'Marca al menos un insumo con el check antes de enviar a Puffy.'
-    return
-  }
+  const esModoLibre = Boolean(puffyModoLibre.value[orden.NUMERO])
+  const textoLibre = (puffyTextoLibre.value[orden.NUMERO] || '').trim()
 
-  const payloadItems = itemsMarcados.map((d) => {
-    const cant = Number(d.FALTA_EN_ARYVE) > 0 ? Number(d.FALTA_EN_ARYVE) : Number(d.CANTIDAD || 0)
-    let partida = (d.partida_seleccionada || '').trim()
-    if (!partida && d.ESTATUS_FALTANTE) {
-      const m = String(d.ESTATUS_FALTANTE).match(/(\d+(?:\.\d+)+)/)
-      if (m) partida = m[1]
+  let payloadItems: Array<{ insumo: string; cantidad: number; partida: string }> = []
+  if (esModoLibre) {
+    if (!textoLibre) {
+      errorMsg.value = 'Escribe el texto que quieres enviar a Puffy.'
+      return
     }
-    return {
-      insumo: limpiarInsumoCodigo(d.INSUMO),
-      cantidad: cant,
-      partida,
+  } else {
+    const itemsMarcados = (detallePorNumero.value[orden.NUMERO] || []).filter((d) => d.marcado_listo)
+    if (itemsMarcados.length === 0) {
+      errorMsg.value = 'Marca al menos un insumo con el check antes de enviar a Puffy.'
+      return
     }
-  })
+
+    payloadItems = itemsMarcados.map((d) => {
+      const cant = Number(d.FALTA_EN_ARYVE) > 0 ? Number(d.FALTA_EN_ARYVE) : Number(d.CANTIDAD || 0)
+      let partida = (d.partida_seleccionada || '').trim()
+      if (!partida && d.ESTATUS_FALTANTE) {
+        const m = String(d.ESTATUS_FALTANTE).match(/(\d+(?:\.\d+)+)/)
+        if (m) partida = m[1]
+      }
+      return {
+        insumo: limpiarInsumoCodigo(d.INSUMO),
+        cantidad: cant,
+        partida,
+      }
+    })
+  }
 
   puffyPorOrden.value[orden.NUMERO] = {
     abierto: true,
@@ -445,6 +547,7 @@ async function prepararConPuffy(orden: Ek9Orden) {
       numero: orden.NUMERO,
       obra: orden.CC || 'EY0',
       items: payloadItems,
+      texto_libre: esModoLibre ? textoLibre : undefined,
       solicitante,
     })
     puffyPorOrden.value[orden.NUMERO] = {
@@ -499,6 +602,7 @@ async function confirmarConPuffy(orden: Ek9Orden) {
     for (const d of detalle.value) {
       if (d.NUMERO === orden.NUMERO) {
         d.REQUISICION_EK10 = orden.REQUISICION_EK10
+        d.COMPLEMENTO = orden.COMPLEMENTO
         d.ESTADO = orden.ESTADO
       }
     }
@@ -997,41 +1101,151 @@ onMounted(async () => {
             </div>
 
             <!-- Folios EK10 -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <div class="flex items-center justify-between mb-1">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div class="relative">
+                <div class="flex items-center justify-between gap-2 mb-1">
                   <label class="text-[11px] font-semibold text-slate-500">Requisición EK10</label>
-                  <span
-                    v-if="ordenActiva.requi_fija_puffy"
-                    class="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700"
+                  <div class="flex items-center gap-2">
+                    <span
+                      v-if="ordenActiva.requi_fija_puffy && !editandoRequi[ordenActiva.NUMERO]"
+                      class="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700"
+                    >
+                      <Lock class="w-3 h-3" />
+                      Puffy
+                    </span>
+                    <button
+                      v-if="requisicionesExistentes.length > 0"
+                      type="button"
+                      @click="mostrarRequisExistentes = !mostrarRequisExistentes; mostrarCompExistentes = false"
+                      class="text-[10px] font-semibold text-indigo-600 hover:underline cursor-pointer"
+                    >
+                      Usar ({{ requisicionesExistentes.length }})
+                    </button>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <input
+                    v-model="ordenActiva.REQUISICION_EK10"
+                    :readonly="ordenActiva.requi_fija_puffy && !editandoRequi[ordenActiva.NUMERO]"
+                    @blur="editandoRequi[ordenActiva.NUMERO] = false; actualizarOrden(ordenActiva, { REQUISICION_EK10: (ordenActiva.REQUISICION_EK10 || '').trim() })"
+                    placeholder="EY0-000000..."
+                    class="flex-1 min-w-0 px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                    :class="
+                      ordenActiva.requi_fija_puffy && !editandoRequi[ordenActiva.NUMERO]
+                        ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800 font-bold'
+                        : 'bg-slate-50 border-slate-200 text-slate-800 focus:bg-white'
+                    "
+                  />
+                  <button
+                    v-if="ordenActiva.requi_fija_puffy && !editandoRequi[ordenActiva.NUMERO]"
+                    type="button"
+                    @click="editandoRequi[ordenActiva.NUMERO] = true"
+                    class="px-2 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 cursor-pointer shrink-0"
                   >
-                    <Lock class="w-3 h-3" />
-                    Fijada por Puffy
-                  </span>
+                    Editar
+                  </button>
+                </div>
+
+                <!-- Dropdown de requisiciones existentes para reutilizar en otra OC -->
+                <div
+                  v-if="mostrarRequisExistentes && requisicionesExistentes.length > 0"
+                  class="absolute z-20 mt-1 w-full min-w-[230px] max-h-48 overflow-y-auto rounded-xl border border-indigo-200 bg-white shadow-lg p-1.5 space-y-1"
+                >
+                  <div class="flex items-center justify-between px-2 py-1 border-b border-slate-100">
+                    <span class="text-[10px] font-bold uppercase text-slate-500">Reutilizar requisición</span>
+                    <button
+                      type="button"
+                      @click="mostrarRequisExistentes = false"
+                      class="text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X class="w-3 h-3" />
+                    </button>
+                  </div>
+                  <button
+                    v-for="req in requisicionesExistentes"
+                    :key="req.folio"
+                    type="button"
+                    @click="asignarRequiExistente(ordenActiva, req.folio)"
+                    class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-indigo-50 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                  >
+                    <span class="font-mono text-xs font-bold text-indigo-700 shrink-0">{{ req.folio }}</span>
+                    <span class="text-[10px] text-slate-500 truncate">de #{{ req.numero }} · {{ req.proveedor }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Complemento (2da Requisición) -->
+              <div class="relative">
+                <div class="flex items-center justify-between gap-2 mb-1">
+                  <label class="text-[11px] font-semibold text-slate-500">Complemento (2da Req)</label>
+                  <button
+                    v-if="requisicionesExistentes.length > 0"
+                    type="button"
+                    @click="mostrarCompExistentes = !mostrarCompExistentes; mostrarRequisExistentes = false"
+                    class="text-[10px] font-semibold text-indigo-600 hover:underline cursor-pointer"
+                  >
+                    Usar ({{ requisicionesExistentes.length }})
+                  </button>
                 </div>
                 <input
-                  v-model="ordenActiva.REQUISICION_EK10"
-                  :readonly="ordenActiva.requi_fija_puffy"
-                  @blur="!ordenActiva.requi_fija_puffy && actualizarOrden(ordenActiva, { REQUISICION_EK10: ordenActiva.REQUISICION_EK10 })"
-                  placeholder="EY0-000000..."
+                  v-model="ordenActiva.COMPLEMENTO"
+                  @blur="actualizarOrden(ordenActiva, { COMPLEMENTO: (ordenActiva.COMPLEMENTO || '').trim() })"
+                  placeholder="2da requi (opcional)..."
                   class="w-full px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                   :class="
-                    ordenActiva.requi_fija_puffy
-                      ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800 font-bold'
+                    ordenActiva.COMPLEMENTO
+                      ? 'bg-sky-50/70 border-sky-200 text-sky-900 font-semibold'
                       : 'bg-slate-50 border-slate-200 text-slate-800 focus:bg-white'
                   "
                 />
+
+                <div
+                  v-if="mostrarCompExistentes && requisicionesExistentes.length > 0"
+                  class="absolute z-20 mt-1 w-full min-w-[230px] max-h-48 overflow-y-auto rounded-xl border border-indigo-200 bg-white shadow-lg p-1.5 space-y-1"
+                >
+                  <div class="flex items-center justify-between px-2 py-1 border-b border-slate-100">
+                    <span class="text-[10px] font-bold uppercase text-slate-500">Usar como complemento</span>
+                    <button
+                      type="button"
+                      @click="mostrarCompExistentes = false"
+                      class="text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X class="w-3 h-3" />
+                    </button>
+                  </div>
+                  <button
+                    v-for="req in requisicionesExistentes"
+                    :key="`comp-${req.folio}`"
+                    type="button"
+                    @click="asignarCompExistente(ordenActiva, req.folio)"
+                    class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-indigo-50 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                  >
+                    <span class="font-mono text-xs font-bold text-indigo-700 shrink-0">{{ req.folio }}</span>
+                    <span class="text-[10px] text-slate-500 truncate">de #{{ req.numero }} · {{ req.proveedor }}</span>
+                  </button>
+                </div>
               </div>
 
               <div>
-                <label class="block text-[11px] font-semibold text-slate-500 mb-1">Orden de Compra EK10</label>
+                <div class="flex items-center justify-between gap-2 mb-1">
+                  <label class="text-[11px] font-semibold text-slate-500">Orden de Compra EK10</label>
+                  <button
+                    type="button"
+                    @click="mostrarModalOc = true"
+                    class="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                    title="Generar Orden de Compra por HTTP usando los datos de esta tarjeta"
+                  >
+                    <ShoppingCart class="w-3 h-3" />
+                    <span>Generar OC</span>
+                  </button>
+                </div>
                 <div class="flex items-center gap-1.5">
                   <input
                     v-model="ordenActiva.ORDEN_COMPRA_EK10"
                     :readonly="Boolean(ordenActiva.ORDEN_COMPRA_EK10) && !editandoOc[ordenActiva.NUMERO]"
                     @blur="editandoOc[ordenActiva.NUMERO] = false; actualizarOrden(ordenActiva, { ORDEN_COMPRA_EK10: (ordenActiva.ORDEN_COMPRA_EK10 || '').trim() })"
                     placeholder="EY0-000001..."
-                    class="flex-1 px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                    class="flex-1 min-w-0 px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                     :class="
                       ordenActiva.ORDEN_COMPRA_EK10 && !editandoOc[ordenActiva.NUMERO]
                         ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800 font-bold'
@@ -1042,9 +1256,18 @@ onMounted(async () => {
                     v-if="ordenActiva.ORDEN_COMPRA_EK10 && !editandoOc[ordenActiva.NUMERO]"
                     type="button"
                     @click="editandoOc[ordenActiva.NUMERO] = true"
-                    class="px-2.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 cursor-pointer"
+                    class="px-2 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 cursor-pointer shrink-0"
                   >
                     Editar
+                  </button>
+                  <button
+                    v-else
+                    type="button"
+                    @click="mostrarModalOc = true"
+                    class="px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    title="Crear OC por HTTP con los datos de esta tarjeta"
+                  >
+                    <ShoppingCart class="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
@@ -1054,11 +1277,32 @@ onMounted(async () => {
             <div class="rounded-2xl border border-indigo-100 bg-indigo-50/50 p-3.5 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2.5">
                 <div class="space-y-0.5">
-                  <div class="flex items-center gap-1.5 text-xs font-bold text-indigo-950">
-                    <Bot class="w-4 h-4 text-indigo-600" />
-                    <span>Crear Requisición en Puffy</span>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <div class="flex items-center gap-1.5 text-xs font-bold text-indigo-950">
+                      <Bot class="w-4 h-4 text-indigo-600" />
+                      <span>Crear Requisición en Puffy</span>
+                    </div>
+                    <div class="inline-flex rounded-lg bg-white border border-indigo-200/80 p-0.5 text-[10px] font-semibold">
+                      <button
+                        type="button"
+                        @click="activarModoTextoLibre(ordenActiva, false)"
+                        class="px-2 py-0.5 rounded-md transition-colors cursor-pointer"
+                        :class="!puffyModoLibre[ordenActiva.NUMERO] ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-indigo-700'"
+                      >
+                        Por selección
+                      </button>
+                      <button
+                        type="button"
+                        @click="activarModoTextoLibre(ordenActiva, true)"
+                        class="px-2 py-0.5 rounded-md transition-colors cursor-pointer inline-flex items-center gap-1"
+                        :class="puffyModoLibre[ordenActiva.NUMERO] ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-indigo-700'"
+                      >
+                        <MessageSquarePlus class="w-3 h-3" />
+                        <span>Texto libre</span>
+                      </button>
+                    </div>
                   </div>
-                  <p class="text-[11px] text-slate-600">
+                  <p v-if="!puffyModoLibre[ordenActiva.NUMERO]" class="text-[11px] text-slate-600">
                     {{ marcadosEnOrdenActiva.length }} de {{ detalleOrdenActiva.length }} insumos seleccionados
                     <template v-if="detalleOrdenActiva.length > 0">
                       ·
@@ -1071,7 +1315,10 @@ onMounted(async () => {
                       </button>
                     </template>
                   </p>
-                  <div v-if="marcadosEnOrdenActiva.length > 0" class="flex flex-wrap gap-1 pt-1">
+                  <p v-else class="text-[11px] text-slate-600">
+                    Edita o suma cantidades libremente; al confirmar se asigna el folio a Requisición EK10.
+                  </p>
+                  <div v-if="!puffyModoLibre[ordenActiva.NUMERO] && marcadosEnOrdenActiva.length > 0" class="flex flex-wrap gap-1 pt-1">
                     <span
                       v-for="m in marcadosEnOrdenActiva"
                       :key="m.id"
@@ -1085,13 +1332,39 @@ onMounted(async () => {
                 <button
                   type="button"
                   @click="prepararConPuffy(ordenActiva)"
-                  :disabled="puffyPorOrden[ordenActiva.NUMERO]?.preparando || marcadosEnOrdenActiva.length === 0"
+                  :disabled="
+                    puffyPorOrden[ordenActiva.NUMERO]?.preparando ||
+                    (!puffyModoLibre[ordenActiva.NUMERO] && marcadosEnOrdenActiva.length === 0) ||
+                    (puffyModoLibre[ordenActiva.NUMERO] && !(puffyTextoLibre[ordenActiva.NUMERO] || '').trim())
+                  "
                   class="w-full sm:w-auto justify-center px-3.5 py-2.5 sm:py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-45 disabled:pointer-events-none"
                 >
                   <Loader2 v-if="puffyPorOrden[ordenActiva.NUMERO]?.preparando" class="w-3.5 h-3.5 animate-spin" />
                   <Sparkles v-else class="w-3.5 h-3.5" />
-                  <span>Preparar en Puffy</span>
+                  <span>{{ puffyModoLibre[ordenActiva.NUMERO] ? 'Enviar texto a Puffy' : 'Preparar en Puffy' }}</span>
                 </button>
+              </div>
+
+              <!-- Área de texto libre para sumar cantidades o escribir instrucción libre -->
+              <div v-if="puffyModoLibre[ordenActiva.NUMERO]" class="space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-[10px] font-semibold uppercase tracking-wider text-indigo-800">
+                    Mensaje libre para Puffy
+                  </span>
+                  <button
+                    type="button"
+                    @click="prellenarTextoLibre(ordenActiva)"
+                    class="text-[10px] font-semibold text-indigo-600 hover:underline cursor-pointer"
+                  >
+                    Prellenar con insumos de la orden
+                  </button>
+                </div>
+                <textarea
+                  v-model="puffyTextoLibre[ordenActiva.NUMERO]"
+                  rows="4"
+                  placeholder="Ej. puedes hacer una requisicion&#10;Obra: ADS, contratación MARY EK9_1...&#10;1031406, 5, 1.2.3"
+                  class="w-full rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-mono text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
+                />
               </div>
 
               <!-- Respuesta Puffy -->
@@ -1322,5 +1595,14 @@ onMounted(async () => {
         </section>
       </div>
     </template>
+    <!-- Modal Generar OC desde la tarjeta -->
+    <GenerarOcModal
+      v-if="ordenActiva"
+      :abierto="mostrarModalOc"
+      :orden="ordenActiva"
+      :detalles="detalleOrdenActiva"
+      @cerrar="mostrarModalOc = false"
+      @generada="onOcGeneradaDesdeModal"
+    />
   </section>
 </template>
