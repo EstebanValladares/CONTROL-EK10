@@ -30,6 +30,12 @@ class Ek10Api {
         token = '';
       }
     }
+    if (rememberMe && savedUsername.isNotEmpty && savedPassword.isNotEmpty) {
+      try {
+        await login(savedUsername, savedPassword, remember: true);
+        return true;
+      } catch (_) {}
+    }
     return false;
   }
 
@@ -140,6 +146,7 @@ class Ek10Api {
     double? pausaLimpiezaS,
     double? umbralDegradadoMs,
     double? umbralCriticoMs,
+    int? scanWorkers,
   }) async {
     final data = await _requestJson(
       'PUT',
@@ -148,6 +155,7 @@ class Ek10Api {
         if (pausaLimpiezaS != null) 'pausa_base_limpieza_s': pausaLimpiezaS,
         if (umbralDegradadoMs != null) 'umbral_degradado_ms': umbralDegradadoMs,
         if (umbralCriticoMs != null) 'umbral_critico_ms': umbralCriticoMs,
+        if (scanWorkers != null) 'scan_workers': scanWorkers,
       },
     );
     return TelemetrySnapshot.fromJson(data);
@@ -193,6 +201,21 @@ class Ek10Api {
       },
     );
     return (data['message'] ?? 'Limpieza iniciada').toString();
+  }
+
+  Future<String> generarExplosion({
+    required int? idObra,
+    required String claveObra,
+  }) async {
+    final data = await _requestJson(
+      'POST',
+      '/ppto-kontrol/explosion',
+      body: {
+        'id_obra': idObra,
+        'clave_obra': claveObra,
+      },
+    );
+    return 'Explosión completada (${data['clave'] ?? claveObra}) en ${data['duracion_segundos'] ?? 0}s';
   }
 
   Future<Map<String, dynamic>> fetchProgramacion() async {

@@ -99,17 +99,20 @@ class HilosState {
   final int activos;
   final int maxHilos;
   final int enEspera;
+  final int scanWorkersConfig;
 
   HilosState({
     required this.activos,
     required this.maxHilos,
     required this.enEspera,
+    this.scanWorkersConfig = 1,
   });
 
   factory HilosState.fromJson(Map<String, dynamic> json) => HilosState(
         activos: (json['activos'] as num?)?.toInt() ?? 0,
         maxHilos: (json['max_hilos'] as num?)?.toInt() ?? 1,
         enEspera: (json['en_espera'] as num?)?.toInt() ?? 0,
+        scanWorkersConfig: (json['scan_workers_config'] as num?)?.toInt() ?? 1,
       );
 }
 
@@ -296,6 +299,11 @@ class InsumoNegativoHist {
   });
 
   bool get esTipo1 => clave.trim().startsWith('1');
+  int get tipoDigito {
+    final c = clave.trim();
+    if (c.isEmpty) return 0;
+    return int.tryParse(c[0]) ?? 0;
+  }
 
   factory InsumoNegativoHist.fromJson(Map<String, dynamic> json) =>
       InsumoNegativoHist(

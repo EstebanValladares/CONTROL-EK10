@@ -17,6 +17,7 @@ from app.modules.login.service import (
 from app.modules.ppto_kontrol import historial, programador
 from app.modules.ppto_kontrol.service import (
     escanear_ppto_kontrol_sync,
+    generar_explosion_obra_sync,
     limpiar_negativos_asignacion_sync,
     limpiar_negativos_obra_sync,
     listar_obras_vigentes_sync,
@@ -350,6 +351,32 @@ async def get_estado_limpieza_ppto_kontrol(job_id: str) -> dict[str, Any]:
     return {k: v for k, v in job.items() if k != "created_at"}
 
 
+class ExplosionRequest(BaseModel):
+    id_obra: int | None = None
+    clave_obra: str = ""
+
+
+@router.post("/explosion")
+async def post_generar_explosion_ppto_kontrol(
+    body: ExplosionRequest,
+    authorization: str | None = Header(default=None),
+    ek10_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    if PPTO_KONTROL_PAUSADO:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_MSG_PAUSA)
+    u, p = await _resolver_aryve_creds(authorization, ek10_session)
+    try:
+        return await asyncio.to_thread(
+            generar_explosion_obra_sync,
+            clave_obra=body.clave_obra,
+            id_obra=body.id_obra,
+            aryve_user=u,
+            aryve_pass=p,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @router.get("/programacion")
 async def get_programacion_ppto_kontrol() -> dict[str, Any]:
     return await asyncio.to_thread(programador.obtener_programacion)
@@ -401,6 +428,7 @@ class TelemetriaConfigRequest(BaseModel):
     umbral_degradado_ms: float | None = None
     umbral_critico_ms: float | None = None
     umbral_errores_consecutivos: int | None = None
+    scan_workers: int | None = None
 
 
 @router.get("/telemetria")
@@ -473,5 +501,6 @@ async def put_config_telemetria(body: TelemetriaConfigRequest) -> dict[str, Any]
         umbral_degradado_ms=body.umbral_degradado_ms,
         umbral_critico_ms=body.umbral_critico_ms,
         umbral_errores_consecutivos=body.umbral_errores_consecutivos,
+        scan_workers=body.scan_workers,
     )
     return TELEMETRIA.snapshot(modulo_pausado=PPTO_KONTROL_PAUSADO)

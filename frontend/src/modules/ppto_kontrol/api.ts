@@ -414,3 +414,44 @@ export async function detenerProgramacionAhora(): Promise<ProgramacionPptoKontro
   }
   return res.json()
 }
+
+export async function generarExplosionObra(payload: {
+  id_obra?: number | null
+  clave_obra: string
+}): Promise<{ ok: boolean; clave: string; id_obra: number; id_tabulador: number; duracion_segundos: number }> {
+  const res = await fetch(`${API_BASE}/ppto-kontrol/explosion`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Error HTTP ${res.status}`)
+  }
+  return res.json()
+}
+
+export async function fetchTelemetriaPptoKontrol(): Promise<{
+  hilos?: { scan_workers_config?: number; activos?: number; max_hilos?: number }
+  estado_salud?: string
+}> {
+  const res = await fetch(`${API_BASE}/ppto-kontrol/telemetria?ultimos_eventos=10`, {
+    headers: authHeaders(),
+    credentials: 'include',
+  })
+  if (!res.ok) throw new Error(`Error HTTP ${res.status}`)
+  return res.json()
+}
+
+export async function actualizarHilosEscaneo(scanWorkers: number): Promise<number> {
+  const res = await fetch(`${API_BASE}/ppto-kontrol/telemetria/config`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    credentials: 'include',
+    body: JSON.stringify({ scan_workers: scanWorkers }),
+  })
+  if (!res.ok) throw new Error(`Error HTTP ${res.status}`)
+  const data = await res.json()
+  return Number(data?.hilos?.scan_workers_config ?? scanWorkers)
+}

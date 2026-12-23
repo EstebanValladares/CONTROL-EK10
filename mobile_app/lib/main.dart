@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/login_screen.dart';
 import 'services/ek10_api.dart';
+import 'widgets/velas_eyes_loader.dart';
 
 void main() {
   runApp(const Ek10MonitorApp());
@@ -52,7 +53,7 @@ class _Ek10MonitorAppState extends State<Ek10MonitorApp> {
       home: _checking
           ? const Scaffold(
               backgroundColor: Colors.white,
-              body: Center(child: CircularProgressIndicator(color: Color(0xFF0095D9))),
+              body: Center(child: VelasEyesLoader(size: 84, label: 'Conectando con EK10...')),
             )
           : _loggedIn
               ? DashboardScreen(

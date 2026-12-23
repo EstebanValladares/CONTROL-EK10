@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Download,
   GitBranch,
   History,
   Layers,
@@ -17,12 +18,15 @@ import {
   Sparkles,
 } from 'lucide-vue-next'
 import {
+  actualizarHilosEscaneo,
   consultarEstadoEscaneoPptoKontrol,
   consultarEstadoLimpieza,
   fetchCarteraHistorial,
   fetchDetalleGuardado,
   fetchHistorialObra,
   fetchObrasKontrol,
+  fetchTelemetriaPptoKontrol,
+  generarExplosionObra,
   iniciarEscaneoPptoKontrol,
   iniciarLimpiezaObra,
   limpiarAsignacionNegativos,
@@ -160,7 +164,7 @@ function fmtTiempo(seg: number | undefined | null): string {
 const detalleGuardado = ref<DetalleGuardado | null>(null)
 const loadingDetalle = ref(false)
 const filtroDetalle = ref('')
-const soloTipo1Historial = ref(true)
+const filtroTipoHistorial = ref<'todos' | number>(1)
 const tabDetalleHistorial = ref<'negativos' | 'corregidos'>('negativos')
 
 function esInsumoTipo1(clave?: string | null, esTipo1?: boolean): boolean {
@@ -197,13 +201,19 @@ const conteoHistorialTipos = computed(() => {
   const lista = detalleGuardado.value?.detalle ?? []
   let tipo1 = 0
   let todos = 0
+  const porTipo = new Map<number, number>()
   for (const t of lista) {
     for (const n of t.negativos) {
       todos += 1
       if (esInsumoTipo1(n.clave)) tipo1 += 1
+      const dig = tipoInsumoDigito(n.clave)
+      if (dig > 0) porTipo.set(dig, (porTipo.get(dig) ?? 0) + 1)
     }
   }
-  return { tipo1, todos }
+  const tipos = Array.from(porTipo.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([tipo, count]) => ({ tipo, count }))
+  return { tipo1, todos, tipos }
 })
 const obraHistorial = ref('')
 const carteraAbierta = ref(false)
@@ -222,22 +232,24 @@ const detalleFiltrado = computed(() => {
   const resultadoLista: typeof lista = []
 
   for (const t of lista) {
-    const negsPorTipo = soloTipo1Historial.value
-      ? t.negativos.filter((n) => esInsumoTipo1(n.clave))
-      : t.negativos
-
-    if (negsPorTipo.length === 0) continue
+    const tipoSel = filtroTipoHistorial.value
+    if (tipoSel !== 'todos') {
+      const tieneTipo = t.negativos.some((n) => tipoInsumoDigito(n.clave) === tipoSel)
+      if (!tieneTipo) continue
+    }
+    const baseNegs = t.negativos
+    if (baseNegs.length === 0) continue
 
     if (!q) {
-      resultadoLista.push({ ...t, negativos: negsPorTipo })
+      resultadoLista.push({ ...t, negativos: baseNegs })
       continue
     }
 
     const matchTarjeta =
       (t.codigo ?? '').toLowerCase().includes(q) || (t.nombre ?? '').toLowerCase().includes(q)
     const negsMatch = matchTarjeta
-      ? negsPorTipo
-      : negsPorTipo.filter(
+      ? baseNegs
+      : baseNegs.filter(
           (n) => (n.clave ?? '').toLowerCase().includes(q) || (n.nombre ?? '').toLowerCase().includes(q),
         )
 
@@ -721,6 +733,26 @@ function limpiarTipo1DesdeHistorial(tarjeta?: DetalleGuardado['detalle'][number]
   modalLimpiarAbierto.value = true
 }
 
+const generandoExplosion = ref(false)
+
+async function generarExplosionDesdeHistorial() {
+  if (bloquearPeticionesAryve) return
+  if (!detalleGuardado.value || generandoExplosion.value) return
+  generandoExplosion.value = true
+  try {
+    const res = await generarExplosionObra({
+      id_obra: detalleGuardado.value.id_obra ?? null,
+      clave_obra: detalleGuardado.value.clave,
+    })
+    errorMsg.value = ''
+    limpiarMessage.value = `Explosión generada para ${res.clave} (Tabulador ${res.id_tabulador}) en ${res.duracion_segundos}s.`
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : 'Error generando explosión en Aryve.'
+  } finally {
+    generandoExplosion.value = false
+  }
+}
+
 function cerrarModalLimpiar() {
   if (limpiandoTodo.value) return
   modalLimpiarAbierto.value = false
@@ -867,9 +899,61 @@ async function ejecutarEscaneo(conservarBannerLimpieza = false) {
   }
 }
 
+const scanWorkersWeb = ref(1)
+const guardandoHilos = ref(false)
+const apkTagRemoto = ref('')
+const apkTieneActualizacion = ref(false)
+const _APK_SEEN_KEY = 'ek10_apk_seen_tag'
+
+async function verificarApkVersion() {
+  try {
+    const res = await fetch(`/ek10-version.json?t=${Date.now()}`, { cache: 'no-store' })
+    if (!res.ok) return
+    const data = (await res.json()) as { tag?: string; version?: string }
+    const tag = String(data?.tag || data?.version || '').trim()
+    if (!tag) return
+    apkTagRemoto.value = tag
+    const visto = localStorage.getItem(_APK_SEEN_KEY) || ''
+    apkTieneActualizacion.value = visto !== tag
+  } catch {
+    // ignore
+  }
+}
+
+function marcarApkDescargado() {
+  if (apkTagRemoto.value) {
+    localStorage.setItem(_APK_SEEN_KEY, apkTagRemoto.value)
+  }
+  apkTieneActualizacion.value = false
+}
+
+async function cargarHilosTelemetria() {
+  try {
+    const snap = await fetchTelemetriaPptoKontrol()
+    const w = Number(snap?.hilos?.scan_workers_config ?? 1)
+    if (w >= 1 && w <= 3) scanWorkersWeb.value = w
+  } catch {
+    // ignore
+  }
+}
+
+async function cambiarHilosEscaneo(w: number) {
+  if (guardandoHilos.value) return
+  guardandoHilos.value = true
+  try {
+    scanWorkersWeb.value = await actualizarHilosEscaneo(w)
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : 'Error ajustando hilos.'
+  } finally {
+    guardandoHilos.value = false
+  }
+}
+
 onMounted(() => {
   void cargarObras()
   void cargarCartera()
+  void cargarHilosTelemetria()
+  void verificarApkVersion()
 })
 
 onBeforeUnmount(() => {
@@ -932,6 +1016,48 @@ onBeforeUnmount(() => {
             :class="tabActiva === 'programar' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200/70 text-slate-600'"
           >{{ progEstadoResumen.totalObras }}</span>
         </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div
+          class="inline-flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-white border border-slate-200/80 shadow-xs"
+          title="Hilos para escaneo (lectura). Baja automáticamente si sube la latencia; la limpieza siempre usa 1 hilo."
+        >
+          <span class="text-[11px] font-semibold text-slate-500">Hilos escaneo</span>
+          <div class="inline-flex items-center rounded-xl bg-slate-100 p-0.5">
+            <button
+              v-for="w in [1, 2, 3]"
+              :key="w"
+              type="button"
+              :disabled="guardandoHilos"
+              class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+              :class="scanWorkersWeb === w ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
+              @click="cambiarHilosEscaneo(w)"
+            >
+              {{ w }}
+            </button>
+          </div>
+        </div>
+
+        <a
+          href="/ek10.apk"
+          download="EK10.apk"
+          :title="apkTieneActualizacion ? 'Hay una nueva versión de la app Android disponible para descargar' : 'Descargar app Android (EK10.apk)'"
+          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl border text-[11px] font-bold shadow-xs transition"
+          :class="
+            apkTieneActualizacion
+              ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white'
+              : 'bg-white hover:bg-slate-50 border-slate-200/80 text-slate-600'
+          "
+          @click="marcarApkDescargado"
+        >
+          <span
+            v-if="apkTieneActualizacion"
+            class="h-2 w-2 rounded-full bg-white animate-pulse shrink-0"
+          />
+          <Download :size="13" class="shrink-0" />
+          <span>{{ apkTieneActualizacion ? 'Actualizar APK' : 'APK' }}</span>
+        </a>
       </div>
     </div>
 
@@ -1103,31 +1229,29 @@ onBeforeUnmount(() => {
 
             <div
               v-if="tabDetalleHistorial === 'negativos'"
-              class="flex items-center gap-2 shrink-0 self-start sm:self-auto"
+              class="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto"
             >
-              <div class="inline-flex rounded-xl bg-slate-100 p-0.5 text-[11px] font-semibold">
-                <button
-                  type="button"
-                  class="px-2.5 py-1 rounded-lg transition cursor-pointer"
-                  :class="soloTipo1Historial ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
-                  @click="soloTipo1Historial = true"
+              <select
+                v-model="filtroTipoHistorial"
+                aria-label="Filtrar por tipo de insumo"
+                class="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-[11px] font-semibold focus:outline-none focus:ring-2 focus:ring-slate-300 focus:bg-white cursor-pointer"
+              >
+                <option
+                  v-for="tp in conteoHistorialTipos.tipos"
+                  :key="tp.tipo"
+                  :value="tp.tipo"
                 >
-                  Tipo 1 ({{ conteoHistorialTipos.tipo1 }})
-                </button>
-                <button
-                  type="button"
-                  class="px-2.5 py-1 rounded-lg transition cursor-pointer"
-                  :class="!soloTipo1Historial ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
-                  @click="soloTipo1Historial = false"
-                >
+                  Tipo {{ tp.tipo }} ({{ tp.count }})
+                </option>
+                <option value="todos">
                   Todos ({{ conteoHistorialTipos.todos }})
-                </button>
-              </div>
+                </option>
+              </select>
 
               <button
-                v-if="soloTipo1Historial && conteoHistorialTipos.tipo1 > 0"
+                v-if="conteoHistorialTipos.tipo1 > 0"
                 type="button"
-                :disabled="bloquearPeticionesAryve || limpiandoTodo"
+                :disabled="bloquearPeticionesAryve || limpiandoTodo || generandoExplosion"
                 title="Depura directamente los negativos Tipo 1 de esta obra sin re-escanear. Bloqueado temporalmente."
                 class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-[11px] font-semibold shadow-xs transition cursor-pointer"
                 @click="limpiarTipo1DesdeHistorial()"
@@ -1135,6 +1259,18 @@ onBeforeUnmount(() => {
                 <Loader2 v-if="limpiandoTodo" :size="12" class="animate-spin" />
                 <Sparkles v-else :size="12" />
                 <span>Limpiar Tipo 1 ({{ conteoHistorialTipos.tipo1 }})</span>
+              </button>
+
+              <button
+                type="button"
+                :disabled="bloquearPeticionesAryve || generandoExplosion || limpiandoTodo"
+                title="Ejecuta GenerarExplosionKontrol en Aryve para esta obra. Bloqueado temporalmente."
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 disabled:opacity-45 disabled:cursor-not-allowed text-rose-700 text-[11px] font-semibold shadow-xs transition cursor-pointer"
+                @click="generarExplosionDesdeHistorial()"
+              >
+                <Loader2 v-if="generandoExplosion" :size="12" class="animate-spin" />
+                <GitBranch v-else :size="12" />
+                <span>{{ generandoExplosion ? 'Generando explosión...' : 'Generar explosión' }}</span>
               </button>
             </div>
           </div>
@@ -1187,7 +1323,9 @@ onBeforeUnmount(() => {
             {{
               filtroDetalle
                 ? `Sin coincidencias para "${filtroDetalle}".`
-                : 'Sin insumos negativos de Tipo 1 (depurables) en esta obra.'
+                : filtroTipoHistorial === 'todos'
+                  ? 'Sin insumos negativos en esta obra.'
+                  : `Sin tarjetas con insumos negativos de Tipo ${filtroTipoHistorial} en esta obra.`
             }}
           </p>
           <div v-else class="divide-y divide-slate-100 max-h-[34rem] overflow-y-auto pr-1">
@@ -1202,7 +1340,7 @@ onBeforeUnmount(() => {
                 </p>
                 <div class="flex items-center gap-1.5 shrink-0">
                   <button
-                    v-if="soloTipo1Historial"
+                    v-if="t.negativos.some((n) => esInsumoTipo1(n.clave))"
                     type="button"
                     :disabled="bloquearPeticionesAryve || limpiandoTodo"
                     title="Limpiar Tipo 1 de esta tarjeta sin re-escanear. Bloqueado temporalmente."

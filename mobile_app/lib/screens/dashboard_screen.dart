@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../models/telemetry_models.dart';
 import '../services/ek10_api.dart';
 import '../widgets/telemetry_charts.dart';
+import '../widgets/velas_eyes_loader.dart';
 
 class DashboardScreen extends StatefulWidget {
   final Ek10Api api;
@@ -41,7 +42,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? _obraSeleccionada;
   DetalleObraGuardado? _detalle;
   bool _loadingDetalle = false;
-  bool _soloTipo1 = true;
+  int? _filtroTipoHist = 1; // null = Todos, 1 = Tipo 1, 4 = Tipo 4, etc.
   String _busquedaObraHist = '';
   String _filtroInsumoHist = '';
   List<ResumenDia> _serieObra = [];
@@ -253,6 +254,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
       _toast(msg);
       if (mounted) setState(() => _bottomTab = 0);
+    } catch (e) {
+      _toast(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _generarExplosionObra() async {
+    if (_detalle == null) return;
+    _toast('Generando explosión para ${_detalle!.clave}...');
+    try {
+      final msg = await widget.api.generarExplosion(
+        idObra: _detalle!.idObra,
+        claveObra: _detalle!.clave,
+      );
+      _toast(msg);
     } catch (e) {
       _toast(e.toString().replaceFirst('Exception: ', ''));
     }
@@ -481,7 +496,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _buildMonitorAnalisisSubTab(TelemetrySnapshot? snap, Color saludColor) {
     if (snap == null) {
-      return const Center(child: CircularProgressIndicator(color: Color(0xFF0095D9)));
+      return const Center(
+        child: VelasEyesLoader(size: 78, label: 'Conectando telemetría en vivo...'),
+      );
     }
     final red = snap.red;
     final cb = snap.circuitBreaker;
@@ -571,8 +588,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Expanded(
                 child: CleanRingStat(
                   label: 'Hilos',
-                  centerText: '${snap.hilos.activos}/${snap.hilos.maxHilos}',
-                  progress: snap.hilos.maxHilos > 0 ? snap.hilos.activos / snap.hilos.maxHilos : 0,
+                  centerText: '${snap.hilos.activos}/${(snap.lote.operacion == 'limpieza' || snap.lote.operacion == 'explosion') ? 1 : snap.hilos.scanWorkersConfig}',
+                  progress: snap.hilos.activos / ((snap.lote.operacion == 'limpieza' || snap.lote.operacion == 'explosion') ? 1 : snap.hilos.scanWorkersConfig).clamp(1, 3),
                   color: const Color(0xFF0F172A),
                 ),
               ),
@@ -627,6 +644,66 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 Text(
                   '2xx: ${snap.contadores.exitosas2xx}  ·  PUTs: ${snap.contadores.savesPutEnviados}  ·  Omitidas: ${snap.contadores.omitidasSinTipo1}  ·  Errores: ${snap.contadores.timeouts + snap.contadores.erroresHttp}',
                   style: const TextStyle(color: Color(0xFF64748B), fontSize: 11),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Hilos de escaneo (1–3)',
+                            style: TextStyle(color: Color(0xFF0F172A), fontSize: 11.5, fontWeight: FontWeight.w700),
+                          ),
+                          Text(
+                            'Baja solo si sube latencia · Limpieza fija en 1',
+                            style: TextStyle(color: Color(0xFF64748B), fontSize: 10),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [1, 2, 3].map((w) {
+                          final sel = snap.hilos.scanWorkersConfig == w;
+                          return InkWell(
+                            onTap: () async {
+                              try {
+                                await widget.api.updateConfig(scanWorkers: w);
+                                if (mounted) setState(() {});
+                                _toast('Escaneo ajustado a $w hilo${w == 1 ? '' : 's'}');
+                              } catch (e) {
+                                _toast(e.toString().replaceFirst('Exception: ', ''));
+                              }
+                            },
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: sel ? const Color(0xFF0F172A) : Colors.transparent,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '$w',
+                                style: TextStyle(
+                                  color: sel ? Colors.white : const Color(0xFF475569),
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -1247,12 +1324,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final tarjetas = _detalle?.detalle ?? [];
     final tarjetasVisibles = <TarjetaHistorial>[];
     int totalTipo1 = 0;
+    final conteoPorTipo = <int, int>{};
     final qIns = _filtroInsumoHist.trim().toLowerCase();
 
     for (final t in tarjetas) {
-      final t1 = t.negativos.where((n) => n.esTipo1).toList();
-      totalTipo1 += t1.length;
-      final baseLista = _soloTipo1 ? t1 : t.negativos;
+      for (final n in t.negativos) {
+        if (n.esTipo1) totalTipo1 += 1;
+        final dig = n.tipoDigito;
+        if (dig > 0) conteoPorTipo[dig] = (conteoPorTipo[dig] ?? 0) + 1;
+      }
+      if (_filtroTipoHist != null &&
+          !t.negativos.any((n) => n.tipoDigito == _filtroTipoHist)) {
+        continue;
+      }
+      final baseLista = t.negativos;
       if (baseLista.isEmpty) continue;
       if (qIns.isEmpty) {
         tarjetasVisibles.add(
@@ -1272,6 +1357,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         }
       }
     }
+    final tiposOrdenados = conteoPorTipo.keys.toList()..sort();
 
     return RefreshIndicator(
       onRefresh: _cargarCartera,
@@ -1363,7 +1449,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (_loadingDetalle)
             const Padding(
               padding: EdgeInsets.all(32),
-              child: Center(child: CircularProgressIndicator(color: Color(0xFF0095D9))),
+              child: Center(
+                child: VelasEyesLoader(size: 72, label: 'Cargando detalle de obra...'),
+              ),
             )
           else if (_detalle != null)
             Container(
@@ -1437,31 +1525,39 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                   const SizedBox(height: 10),
 
-                  // Tipo 1 / Todos + Limpiar Tipo 1
+                  // Filtro compacto por Tipo + Limpiar Tipo 1 + Generar explosión
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      ChoiceChip(
-                        selected: _soloTipo1,
-                        onSelected: (_) => setState(() => _soloTipo1 = true),
-                        label: Text('Tipo 1 ($totalTipo1)'),
-                        selectedColor: const Color(0xFF059669),
-                        backgroundColor: const Color(0xFFF1F5F9),
-                        side: BorderSide.none,
-                        labelStyle: TextStyle(color: _soloTipo1 ? Colors.white : const Color(0xFF334155), fontSize: 11.5, fontWeight: FontWeight.w700),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<int?>(
+                            value: _filtroTipoHist,
+                            isDense: true,
+                            style: const TextStyle(color: Color(0xFF0F172A), fontSize: 11.5, fontWeight: FontWeight.w700),
+                            onChanged: (v) => setState(() => _filtroTipoHist = v),
+                            items: [
+                              ...tiposOrdenados.map((tp) => DropdownMenuItem<int?>(
+                                    value: tp,
+                                    child: Text('Tipo $tp (${conteoPorTipo[tp] ?? 0})'),
+                                  )),
+                              DropdownMenuItem<int?>(
+                                value: null,
+                                child: Text('Todos (${_detalle!.totalNegativos})'),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                      ChoiceChip(
-                        selected: !_soloTipo1,
-                        onSelected: (_) => setState(() => _soloTipo1 = false),
-                        label: Text('Todos (${_detalle!.totalNegativos})'),
-                        selectedColor: const Color(0xFF0F172A),
-                        backgroundColor: const Color(0xFFF1F5F9),
-                        side: BorderSide.none,
-                        labelStyle: TextStyle(color: !_soloTipo1 ? Colors.white : const Color(0xFF334155), fontSize: 11.5, fontWeight: FontWeight.w700),
-                      ),
-                      if (_soloTipo1 && totalTipo1 > 0)
+                      if (totalTipo1 > 0)
                         ElevatedButton.icon(
                           onPressed: bloqueado ? null : () => _limpiarTipo1(),
                           icon: const Icon(Icons.auto_awesome_outlined, size: 14),
@@ -1476,18 +1572,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
                           ),
                         ),
+                      OutlinedButton.icon(
+                        onPressed: bloqueado ? null : _generarExplosionObra,
+                        icon: const Icon(Icons.account_tree_outlined, size: 14),
+                        label: const Text('Generar explosión', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFBE123C),
+                          disabledForegroundColor: const Color(0xFFFDA4AF),
+                          backgroundColor: const Color(0xFFFFF1F2),
+                          side: BorderSide(color: bloqueado ? const Color(0xFFFECDD3) : const Color(0xFFFDA4AF)),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 12),
                   const Divider(color: Color(0xFFF1F5F9)),
 
                   if (tarjetasVisibles.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 24),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
                       child: Center(
                         child: Text(
-                          'Sin insumos negativos Tipo 1 en esta obra.',
-                          style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                          _filtroTipoHist == null
+                              ? 'Sin insumos negativos en esta obra.'
+                              : 'Sin tarjetas con insumos negativos de Tipo $_filtroTipoHist en esta obra.',
+                          style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
                         ),
                       ),
                     )
@@ -1518,7 +1629,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                     ),
                                   ),
                                   const SizedBox(width: 6),
-                                  if (_soloTipo1)
+                                  if (t.negativos.any((n) => n.esTipo1))
                                     InkWell(
                                       onTap: bloqueado ? null : () => _limpiarTipo1(tarjeta: t),
                                       borderRadius: BorderRadius.circular(8),
@@ -1922,7 +2033,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _buildProgramarSubTab() {
     if (_loadingProg) {
-      return const Center(child: CircularProgressIndicator(color: Color(0xFF0095D9)));
+      return const Center(
+        child: VelasEyesLoader(size: 76, label: 'Cargando programación...'),
+      );
     }
     final p = _programacion ?? {};
     final activo = p['activo'] == true;

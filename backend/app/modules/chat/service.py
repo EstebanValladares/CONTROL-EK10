@@ -15,6 +15,7 @@ _DB_PATH = _BACKEND_DIR / "data" / "chat_equipo.db"
 _ONLINE_TTL_SECONDS = 90.0
 _LOGIN_USERS_TTL_SECONDS = 300.0
 _TYPING_TTL_SECONDS = 4.5
+_TZ_MX = datetime.timezone(datetime.timedelta(hours=-6))
 
 _db_lock = threading.RLock()
 _db_initialized = False
@@ -241,7 +242,7 @@ def registrar_presencia_sync(usuario_id: str, nombre: str, rol: str = "cliente")
         return {"ok": False}
     nom = str(nombre or uid.title()).strip()
     ahora_ts = time.time()
-    ahora_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ahora_str = datetime.datetime.now(_TZ_MX).strftime("%Y-%m-%d %H:%M:%S")
     with _db_lock:
         conn = _get_conn()
         try:
@@ -282,7 +283,7 @@ def marcar_offline_sync(usuario_id: str) -> dict[str, Any]:
 
 def _format_hora(ts: float) -> str:
     try:
-        return datetime.datetime.fromtimestamp(ts).strftime("%I:%M %p").lstrip("0")
+        return datetime.datetime.fromtimestamp(ts, tz=_TZ_MX).strftime("%I:%M %p").lstrip("0")
     except Exception:
         return ""
 
@@ -516,8 +517,8 @@ def enviar_mensaje_sync(
     if dest_id:
         canal_limpio = canal_directo_id(uid, dest_id)
 
-    ahora = datetime.datetime.now()
-    ts = ahora.timestamp()
+    ahora = datetime.datetime.now(_TZ_MX)
+    ts = time.time()
     fecha_hora = ahora.strftime("%Y-%m-%d %H:%M:%S")
 
     r_id: int | None = int(reply_to_id) if reply_to_id else None
@@ -694,7 +695,7 @@ def guardar_tema_usuario_sync(usuario_id: str, tema_id: str) -> dict[str, Any]:
         return {"ok": False, "error": "Tema inválido."}
     if not uid:
         return {"ok": True, "tema_id": tema}
-    ahora_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ahora_str = datetime.datetime.now(_TZ_MX).strftime("%Y-%m-%d %H:%M:%S")
     with _db_lock:
         conn = _get_conn()
         try:
