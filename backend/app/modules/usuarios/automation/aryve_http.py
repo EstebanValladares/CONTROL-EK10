@@ -1020,3 +1020,173 @@ async def ejecutar_asignacion_clasificadores_http(
             "clasificadores_asignados": len(combinados),
             "modo": "http",
         }
+
+
+_POS_CLAVE_ID_CACHE: dict[str, int] = {}
+_POS_CLAVE_ID_CACHE_TS: float = 0.0
+_POS_PADRES_CACHE: list[dict[str, Any]] = []
+_POS_PADRES_CACHE_TS: float = 0.0
+
+
+def _extraer_lista_aryve(raw: Any) -> list[dict[str, Any]]:
+    if isinstance(raw, list):
+        return [x for x in raw if isinstance(x, dict)]
+    if isinstance(raw, dict):
+        for k in ("Data", "data", "Items", "items"):
+            val = raw.get(k)
+            if isinstance(val, list):
+                return [x for x in val if isinstance(x, dict)]
+    return []
+
+
+async def obtener_detalle_posicion_http(
+    clave_posicion: str = "",
+    id_posicion: int | None = None,
+    aryve_user: str = "",
+    aryve_pass: str = "",
+) -> dict[str, Any]:
+    """Consulta en Aryve la posición actual (incluyendo Padre) y la lista de Padres válidos (con caché rápida)."""
+    global _POS_CLAVE_ID_CACHE_TS, _POS_PADRES_CACHE, _POS_PADRES_CACHE_TS
+    clave_clean = str(clave_posicion or "").strip().upper()
+    ahora = time.monotonic()
+
+    async with AryveHttpSession(aryve_user=aryve_user, aryve_pass=aryve_pass) as api:
+        id_pos = int(id_posicion or 0)
+        if id_pos <= 0:
+            if not clave_clean:
+                raise RuntimeError("Se requiere clave o id de posición.")
+            if (ahora - _POS_CLAVE_ID_CACHE_TS) < 300.0 and clave_clean in _POS_CLAVE_ID_CACHE:
+                id_pos = _POS_CLAVE_ID_CACHE[clave_clean]
+            else:
+                todas_raw = await api.get_json(
+                    f"base/kontrol/Posiciones/Get/GetAllEstatusPosiciones/{_enc({'Usuarios': 1})}"
+                )
+                todas = _extraer_lista_aryve(todas_raw)
+                nuevo_mapa: dict[str, int] = {}
+                for item in todas:
+                    cve = str(item.get("Clave") or "").strip().upper()
+                    iid = int(item.get("ID") or 0)
+                    if cve and iid > 0:
+                        nuevo_mapa[cve] = iid
+                if nuevo_mapa:
+                    _POS_CLAVE_ID_CACHE.clear()
+                    _POS_CLAVE_ID_CACHE.update(nuevo_mapa)
+                    _POS_CLAVE_ID_CACHE_TS = time.monotonic()
+                id_pos = _POS_CLAVE_ID_CACHE.get(clave_clean, 0)
+            if id_pos <= 0:
+                raise RuntimeError(f"No se encontró la posición {clave_clean} en Aryve.")
+
+        necesita_padres = (ahora - _POS_PADRES_CACHE_TS) >= 180.0 or not _POS_PADRES_CACHE
+        if necesita_padres:
+            pos_raw, padres_raw = await asyncio.gather(
+                api.post_json("base/kontrol/posiciones/id", {"id": id_pos}),
+                api.get_json(
+                    f"base/kontrol/Posiciones/Get/GetPosicionPadre/{_enc({'activos': 1, 'IdPosicion': 0})}"
+                ),
+            )
+            padres_list = _extraer_lista_aryve(padres_raw)
+            padres_tmp: list[dict[str, Any]] = []
+            for p in padres_list:
+                pid = p.get("ID")
+                if not pid:
+                    continue
+                cat = p.get("Categoria") if isinstance(p.get("Categoria"), dict) else {}
+                padres_tmp.append(
+                    {
+                        "id": int(pid),
+                        "clave": str(p.get("Clave") or "").strip(),
+                        "nombre": str(p.get("Nombre") or "").strip(),
+                        "categoria": str(cat.get("Nombre") or "").strip(),
+                    }
+                )
+            padres_tmp.sort(key=lambda x: (x["clave"], x["nombre"]))
+            if padres_tmp:
+                _POS_PADRES_CACHE = padres_tmp
+                _POS_PADRES_CACHE_TS = time.monotonic()
+        else:
+            pos_raw = await api.post_json("base/kontrol/posiciones/id", {"id": id_pos})
+
+        pos_data = pos_raw if isinstance(pos_raw, dict) else {}
+        if not pos_data or not pos_data.get("ID"):
+            raise RuntimeError(f"Aryve no devolvió el detalle de la posición #{id_pos}.")
+
+        padre_obj = pos_data.get("Padre") if isinstance(pos_data.get("Padre"), dict) else None
+        id_padre = pos_data.get("IdPadre")
+        if id_padre is None and padre_obj:
+            id_padre = padre_obj.get("ID")
+
+        padres_out = [p for p in _POS_PADRES_CACHE if p["id"] != id_pos]
+
+        cat_pos = pos_data.get("Categoria") if isinstance(pos_data.get("Categoria"), dict) else {}
+        est_pos = pos_data.get("Estatus") if isinstance(pos_data.get("Estatus"), dict) else {}
+
+        return {
+            "id_posicion": int(pos_data["ID"]),
+            "clave": str(pos_data.get("Clave") or clave_clean).strip(),
+            "nombre": str(pos_data.get("Nombre") or "").strip(),
+            "id_padre": int(id_padre) if id_padre else None,
+            "padre_clave": str((padre_obj or {}).get("Clave") or "").strip(),
+            "padre_nombre": str((padre_obj or {}).get("Nombre") or "").strip(),
+            "categoria": str(cat_pos.get("Nombre") or "").strip(),
+            "estatus": str(est_pos.get("Nombre") or "").strip(),
+            "padres_disponibles": padres_out,
+        }
+
+
+async def actualizar_padre_posicion_http(
+    id_posicion: int,
+    id_padre: int | None,
+    aryve_user: str = "",
+    aryve_pass: str = "",
+) -> dict[str, Any]:
+    """Actualiza el Padre de una posición existente en Aryve preservando Version, Categoria y Estatus."""
+    id_pos = int(id_posicion or 0)
+    if id_pos <= 0:
+        raise RuntimeError("id_posicion inválido.")
+
+    async with AryveHttpSession(aryve_user=aryve_user, aryve_pass=aryve_pass) as api:
+        pos_raw = await api.post_json("base/kontrol/posiciones/id", {"id": id_pos})
+        pos_data = dict(pos_raw) if isinstance(pos_raw, dict) else {}
+        if not pos_data or not pos_data.get("ID"):
+            raise RuntimeError(f"No se pudo cargar la posición #{id_pos} en Aryve.")
+
+        padre_payload: dict[str, Any] | None = None
+        id_padre_final: int | None = int(id_padre) if id_padre else None
+        if id_padre_final and id_padre_final > 0:
+            padres_raw = await api.get_json(
+                f"base/kontrol/Posiciones/Get/GetPosicionPadre/{_enc({'activos': 1, 'IdPosicion': id_pos})}"
+            )
+            padres_list = _extraer_lista_aryve(padres_raw)
+            match = next((p for p in padres_list if int(p.get("ID") or 0) == id_padre_final), None)
+            if not match:
+                raise RuntimeError(f"El padre #{id_padre_final} no es válido para esta posición.")
+            padre_payload = _slim(match)
+        else:
+            id_padre_final = None
+
+        cat_obj = pos_data.get("Categoria") if isinstance(pos_data.get("Categoria"), dict) else None
+        est_obj = pos_data.get("Estatus") if isinstance(pos_data.get("Estatus"), dict) else None
+
+        payload = {
+            "ID": id_pos,
+            "Clave": str(pos_data.get("Clave") or "").strip(),
+            "Nombre": str(pos_data.get("Nombre") or "").strip(),
+            "Padre": padre_payload,
+            "IdPadre": id_padre_final,
+            "Categoria": _slim(cat_obj),
+            "IdCategoria": pos_data.get("IdCategoria") or (cat_obj.get("ID") if cat_obj else None),
+            "Estatus": _slim(est_obj),
+            "IdEstatus": pos_data.get("IdEstatus") or (est_obj.get("ID") if est_obj else None),
+            "Version": pos_data.get("Version"),
+        }
+        await api.put_json("base/kontrol/posiciones/save", payload)
+
+        return {
+            "ok": True,
+            "id_posicion": id_pos,
+            "clave": str(pos_data.get("Clave") or "").strip(),
+            "nombre": str(pos_data.get("Nombre") or "").strip(),
+            "id_padre": id_padre_final,
+            "padre_clave": str((padre_payload or {}).get("Clave") or "").strip(),
+            "padre_nombre": str((padre_payload or {}).get("Nombre") or "").strip(),
+        }

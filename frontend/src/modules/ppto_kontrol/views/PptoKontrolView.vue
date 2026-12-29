@@ -7,7 +7,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Download,
   GitBranch,
   History,
   Layers,
@@ -901,31 +900,6 @@ async function ejecutarEscaneo(conservarBannerLimpieza = false) {
 
 const scanWorkersWeb = ref(1)
 const guardandoHilos = ref(false)
-const apkTagRemoto = ref('')
-const apkTieneActualizacion = ref(false)
-const _APK_SEEN_KEY = 'ek10_apk_seen_tag'
-
-async function verificarApkVersion() {
-  try {
-    const res = await fetch(`/ek10-version.json?t=${Date.now()}`, { cache: 'no-store' })
-    if (!res.ok) return
-    const data = (await res.json()) as { tag?: string; version?: string }
-    const tag = String(data?.tag || data?.version || '').trim()
-    if (!tag) return
-    apkTagRemoto.value = tag
-    const visto = localStorage.getItem(_APK_SEEN_KEY) || ''
-    apkTieneActualizacion.value = visto !== tag
-  } catch {
-    // ignore
-  }
-}
-
-function marcarApkDescargado() {
-  if (apkTagRemoto.value) {
-    localStorage.setItem(_APK_SEEN_KEY, apkTagRemoto.value)
-  }
-  apkTieneActualizacion.value = false
-}
 
 async function cargarHilosTelemetria() {
   try {
@@ -953,7 +927,6 @@ onMounted(() => {
   void cargarObras()
   void cargarCartera()
   void cargarHilosTelemetria()
-  void verificarApkVersion()
 })
 
 onBeforeUnmount(() => {
@@ -1018,46 +991,24 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2">
-        <div
-          class="inline-flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-white border border-slate-200/80 shadow-xs"
-          title="Hilos para escaneo (lectura). Baja automáticamente si sube la latencia; la limpieza siempre usa 1 hilo."
-        >
-          <span class="text-[11px] font-semibold text-slate-500">Hilos escaneo</span>
-          <div class="inline-flex items-center rounded-xl bg-slate-100 p-0.5">
-            <button
-              v-for="w in [1, 2, 3]"
-              :key="w"
-              type="button"
-              :disabled="guardandoHilos"
-              class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
-              :class="scanWorkersWeb === w ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
-              @click="cambiarHilosEscaneo(w)"
-            >
-              {{ w }}
-            </button>
-          </div>
+      <div
+        class="inline-flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-white border border-slate-200/80 shadow-xs"
+        title="Hilos para escaneo (lectura). Baja automáticamente si sube la latencia; la limpieza siempre usa 1 hilo."
+      >
+        <span class="text-[11px] font-semibold text-slate-500">Hilos escaneo</span>
+        <div class="inline-flex items-center rounded-xl bg-slate-100 p-0.5">
+          <button
+            v-for="w in [1, 2, 3]"
+            :key="w"
+            type="button"
+            :disabled="guardandoHilos"
+            class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+            :class="scanWorkersWeb === w ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
+            @click="cambiarHilosEscaneo(w)"
+          >
+            {{ w }}
+          </button>
         </div>
-
-        <a
-          href="/ek10.apk"
-          download="EK10.apk"
-          :title="apkTieneActualizacion ? 'Hay una nueva versión de la app Android disponible para descargar' : 'Descargar app Android (EK10.apk)'"
-          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl border text-[11px] font-bold shadow-xs transition"
-          :class="
-            apkTieneActualizacion
-              ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white'
-              : 'bg-white hover:bg-slate-50 border-slate-200/80 text-slate-600'
-          "
-          @click="marcarApkDescargado"
-        >
-          <span
-            v-if="apkTieneActualizacion"
-            class="h-2 w-2 rounded-full bg-white animate-pulse shrink-0"
-          />
-          <Download :size="13" class="shrink-0" />
-          <span>{{ apkTieneActualizacion ? 'Actualizar APK' : 'APK' }}</span>
-        </a>
       </div>
     </div>
 

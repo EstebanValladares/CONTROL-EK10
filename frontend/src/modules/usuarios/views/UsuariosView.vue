@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
-import { FolderPlus, Search, Tag, User, UserPlus } from 'lucide-vue-next'
+import { FolderPlus, GitBranch, Search, Tag, User, UserPlus } from 'lucide-vue-next'
 import BuscadorUsuariosCard from '../components/BuscadorUsuariosCard.vue'
 import ClasificadoresUsuarioCard from '../components/ClasificadoresUsuarioCard.vue'
 import CreacionUsuariosCard from '../components/CreacionUsuariosCard.vue'
 import DetalleUsuarioCard from '../components/DetalleUsuarioCard.vue'
 import MobileCollapse from '../components/MobileCollapse.vue'
 import PosicionUsuariosCard from '../components/PosicionUsuariosCard.vue'
+import PosicionesUsuarioCard from '../components/PosicionesUsuarioCard.vue'
 import { useUsuariosStore } from '../store'
 
 const store = useUsuariosStore()
@@ -51,6 +52,11 @@ onMounted(() => {
         <!-- Icono de etiqueta: abre/cierra la tarjeta de clasificadores -->
         <MobileCollapse title="Clasificadores" :icon="Tag" compact>
           <ClasificadoresUsuarioCard />
+        </MobileCollapse>
+      </div>
+      <div class="order-4 xl:order-none xl:col-start-2 xl:row-start-2">
+        <MobileCollapse title="Posiciones" :icon="GitBranch" compact>
+          <PosicionesUsuarioCard />
         </MobileCollapse>
       </div>
     </div>

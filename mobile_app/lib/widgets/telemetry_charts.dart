@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
-/// VelocÃƒÂ­metro radial limpio en modo claro para latencia hacia Aryve.
 class LatencyGauge extends StatelessWidget {
   final double latencyMs;
   final double maxMs;

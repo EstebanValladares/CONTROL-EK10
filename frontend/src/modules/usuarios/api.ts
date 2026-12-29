@@ -343,3 +343,72 @@ export async function syncUsuariosAryve(): Promise<SyncAryveResult> {
   }
   return (await res.json()) as SyncAryveResult
 }
+
+export interface PadrePosicionOption {
+  id: number
+  clave: string
+  nombre: string
+  categoria?: string
+}
+
+export interface PosicionDetalleAryve {
+  id_posicion: number
+  clave: string
+  nombre: string
+  id_padre: number | null
+  padre_clave: string
+  padre_nombre: string
+  categoria: string
+  estatus: string
+  padres_disponibles: PadrePosicionOption[]
+}
+
+export async function fetchPosicionDetalleAryve(params: {
+  clave?: string
+  id_posicion?: number
+}): Promise<PosicionDetalleAryve> {
+  const qs = new URLSearchParams()
+  if (params.clave) qs.set('clave', params.clave)
+  if (params.id_posicion) qs.set('id_posicion', String(params.id_posicion))
+  const res = await fetch(`${API_BASE}/usuarios/posiciones/detalle?${qs.toString()}`, {
+    credentials: 'include',
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Error consultando posición (${res.status})`)
+  }
+  return (await res.json()) as PosicionDetalleAryve
+}
+
+export async function actualizarPadrePosicionAryve(payload: {
+  id_posicion: number
+  id_padre: number | null
+}): Promise<{
+  ok: boolean
+  id_posicion: number
+  clave: string
+  nombre: string
+  id_padre: number | null
+  padre_clave: string
+  padre_nombre: string
+}> {
+  const res = await fetch(`${API_BASE}/usuarios/posiciones/padre`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Error guardando padre (${res.status})`)
+  }
+  return (await res.json()) as {
+    ok: boolean
+    id_posicion: number
+    clave: string
+    nombre: string
+    id_padre: number | null
+    padre_clave: string
+    padre_nombre: string
+  }
+}

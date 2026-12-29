@@ -5,6 +5,7 @@ import {
   ArrowLeftRight,
   Bot,
   Building2,
+  ClipboardList,
   FolderGit2,
   FolderKanban,
   HardHat,
@@ -32,8 +33,9 @@ const items: DockItem[] = [
   { id: 'obras', nombre: 'Obras', routeName: 'obras', tileClass: 'tile-obras', icon: HardHat },
   { id: 'ek9_ek10', nombre: 'EK9 - EK10', routeName: 'ek9_ek10', tileClass: 'tile-ek9_ek10', icon: ArrowLeftRight },
   { id: 'orden_compra', nombre: 'Órdenes de Compra', routeName: 'orden_compra', tileClass: 'tile-orden_compra', icon: ShoppingCart },
-  { id: 'ppto_kontrol', nombre: 'PptoKontrol', routeName: 'ppto_kontrol', tileClass: 'tile-ppto_kontrol', icon: ShieldAlert },
   { id: 'puffy', nombre: 'Puffy', routeName: 'puffy', tileClass: 'tile-puffy', icon: Bot },
+  { id: 'ppto_kontrol', nombre: 'PptoKontrol', routeName: 'ppto_kontrol', tileClass: 'tile-ppto_kontrol', icon: ShieldAlert },
+  { id: 'registro_oc', nombre: 'Registro OC', routeName: 'registro_oc', tileClass: 'tile-registro_oc', icon: ClipboardList },
 ]
 
 function goTo(item: DockItem) {
@@ -220,5 +222,16 @@ function goTo(item: DockItem) {
   color: #be123c;
   border-color: #fda4af;
   box-shadow: 0 4px 12px rgba(225, 29, 72, 0.16);
+}
+.tile-registro_oc {
+  background-color: #ecfeff;
+  color: #0891b2;
+}
+.tile-registro_oc:hover,
+.tile-registro_oc.is-active {
+  background-color: #cffafe;
+  color: #0e7490;
+  border-color: #67e8f9;
+  box-shadow: 0 4px 12px rgba(8, 145, 178, 0.16);
 }
 </style>

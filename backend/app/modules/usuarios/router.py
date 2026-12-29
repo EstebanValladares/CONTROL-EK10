@@ -3,6 +3,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator
+from pydantic import BaseModel
 from fastapi import APIRouter, Cookie, Header, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
@@ -17,6 +18,8 @@ from app.modules.usuarios.automation.aryve_http import (
     ejecutar_alta_posicion_http,
     ejecutar_alta_usuario_http,
     ejecutar_asignacion_clasificadores_http,
+    obtener_detalle_posicion_http,
+    actualizar_padre_posicion_http,
 )
 from app.modules.usuarios.schemas import (
     AltaCompletaRequest,
@@ -252,6 +255,50 @@ async def post_crear_completo_aryve(
 
     asyncio.create_task(_runner())
     return CrearAryveJobResponse(job_id=job_id, status="queued")
+
+
+class ActualizarPadrePosicionRequest(BaseModel):
+    id_posicion: int
+    id_padre: int | None = None
+
+
+@router.get("/posiciones/detalle")
+async def get_posicion_detalle_aryve(
+    clave: str = Query(default=""),
+    id_posicion: int | None = Query(default=None),
+    authorization: str | None = Header(default=None),
+    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+) -> dict[str, Any]:
+    uid = extract_uid_from_request(authorization, session_cookie)
+    aryve_user, aryve_pass = await get_user_aryve_credentials(uid)
+    try:
+        return await obtener_detalle_posicion_http(
+            clave_posicion=clave,
+            id_posicion=id_posicion,
+            aryve_user=aryve_user,
+            aryve_pass=aryve_pass,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.put("/posiciones/padre")
+async def put_posicion_padre_aryve(
+    body: ActualizarPadrePosicionRequest,
+    authorization: str | None = Header(default=None),
+    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+) -> dict[str, Any]:
+    uid = extract_uid_from_request(authorization, session_cookie)
+    aryve_user, aryve_pass = await get_user_aryve_credentials(uid)
+    try:
+        return await actualizar_padre_posicion_http(
+            id_posicion=body.id_posicion,
+            id_padre=body.id_padre,
+            aryve_user=aryve_user,
+            aryve_pass=aryve_pass,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.get("/posiciones/clasificadores", response_model=ClasificadoresPlantillaResponse)
