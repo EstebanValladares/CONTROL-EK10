@@ -61,6 +61,12 @@ const router = createRouter({
       component: () => import('@/modules/ppto_kontrol/views/PptoKontrolView.vue'),
     },
     {
+      path: '/registro-oc',
+      name: 'registro_oc',
+      meta: { title: 'Registro OC', folder: 'registro_oc' },
+      component: () => import('@/modules/registro_oc/views/RegistroOcView.vue'),
+    },
+    {
       path: '/dashboard',
       name: 'dashboard',
       component: () => import('@/views/DashboardView.vue'),

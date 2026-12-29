@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
-import { AlertTriangle, Cloud, KeyRound, RefreshCw, User, X } from 'lucide-vue-next'
+import { AlertTriangle, Cloud, Download, KeyRound, RefreshCw, User, X } from 'lucide-vue-next'
 import ConsultasFlotantesLauncher from '@/core/components/ConsultasFlotantesLauncher.vue'
 import DockNav from '@/core/components/DockNav.vue'
 import { useAuthStore } from '@/modules/login/store'
@@ -19,6 +19,31 @@ const syncError = ref(false)
 const firestoreQuotaExceeded = ref(false)
 
 const showAryveModal = ref(false)
+const apkTagRemoto = ref('')
+const apkTieneActualizacion = ref(false)
+const _APK_SEEN_KEY = 'ek10_apk_seen_tag'
+
+async function verificarApkVersion() {
+  try {
+    const res = await fetch(`/ek10-version.json?t=${Date.now()}`, { cache: 'no-store' })
+    if (!res.ok) return
+    const data = (await res.json()) as { tag?: string; version?: string }
+    const tag = String(data?.tag || data?.version || '').trim()
+    if (!tag) return
+    apkTagRemoto.value = tag
+    const visto = localStorage.getItem(_APK_SEEN_KEY) || ''
+    apkTieneActualizacion.value = visto !== tag
+  } catch {
+    // ignore
+  }
+}
+
+function marcarApkDescargado() {
+  if (apkTagRemoto.value) {
+    localStorage.setItem(_APK_SEEN_KEY, apkTagRemoto.value)
+  }
+  apkTieneActualizacion.value = false
+}
 const aryveUserInput = ref('')
 const aryvePassInput = ref('')
 const savingAryveCreds = ref(false)
@@ -71,6 +96,7 @@ async function checkHealthQuota() {
 
 onMounted(() => {
   checkHealthQuota()
+  verificarApkVersion()
 })
 
 async function handleSyncAryve() {
@@ -154,6 +180,24 @@ async function handleLogout() {
           >
             {{ syncMsg }}
           </span>
+
+          <!-- Botón APK Android junto al nombre de usuario -->
+          <a
+            href="/ek10.apk"
+            download="EK10.apk"
+            :title="apkTieneActualizacion ? 'Hay una nueva versión de la app Android disponible' : 'Descargar app Android (EK10.apk)'"
+            class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors"
+            :class="
+              apkTieneActualizacion
+                ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white shadow-xs'
+                : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
+            "
+            @click="marcarApkDescargado"
+          >
+            <span v-if="apkTieneActualizacion" class="h-1.5 w-1.5 rounded-full bg-white animate-pulse shrink-0" />
+            <Download :size="12" class="shrink-0" />
+            <span class="hidden sm:inline">{{ apkTieneActualizacion ? 'Actualizar APK' : 'APK' }}</span>
+          </a>
 
           <!-- Botón Monito + Nube: Sincronizar usuarios de Aryve a Firestore -->
           <button

@@ -5,6 +5,7 @@ import '../models/telemetry_models.dart';
 import '../services/ek10_api.dart';
 import '../widgets/telemetry_charts.dart';
 import '../widgets/velas_eyes_loader.dart';
+import 'registro_oc_tab.dart';
 
 class DashboardScreen extends StatefulWidget {
   final Ek10Api api;
@@ -21,6 +22,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   // 2 vistas principales abajo: 0 = Monitor (Análisis / Calendario), 1 = Auditoría (Escaneo / Historial / Programar)
   int _bottomTab = 0;
+  int _moduloPrincipal = 0; // 0 = Auditoría, 1 = Registro OC
   int _monitorSubTab = 0; // 0 = Análisis, 1 = Calendario
   int _auditoriaSubTab = 1; // 0 = Escaneo, 1 = Historial (Tipo 1), 2 = Programar
 
@@ -324,7 +326,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
         ),
         actions: [
-          if (snap != null)
+          if (_moduloPrincipal == 0 && snap != null)
             Center(
               child: Container(
                 margin: const EdgeInsets.only(right: 6),
@@ -361,32 +363,54 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          // Selector único superior dentro de Auditoría: Monitor | Obras (sin barra inferior)
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-            child: Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-              ),
-              child: Row(
-                children: [
-                  _topModeBtn(0, 'Monitor', Icons.monitor_heart_outlined),
-                  _topModeBtn(1, 'Obras', Icons.shield_outlined),
-                ],
-              ),
-            ),
+      body: _moduloPrincipal == 0
+          ? Column(
+              children: [
+                // Selector superior exclusivo de Auditoría: Monitor | Obras
+                Container(
+                  color: Colors.white,
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Row(
+                      children: [
+                        _topModeBtn(0, 'Monitor', Icons.monitor_heart_outlined),
+                        _topModeBtn(1, 'Obras', Icons.shield_outlined),
+                      ],
+                    ),
+                  ),
+                ),
+                const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                Expanded(
+                  child: _bottomTab == 0
+                      ? _buildMonitorTab(snap, saludColor)
+                      : _buildAuditoriaUnifiedTab(snap),
+                ),
+              ],
+            )
+          : RegistroOcTab(api: widget.api),
+      bottomNavigationBar: NavigationBar(
+        height: 62,
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        indicatorColor: const Color(0xFFE0F2FE),
+        selectedIndex: _moduloPrincipal,
+        onDestinationSelected: (i) => setState(() => _moduloPrincipal = i),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.shield_outlined, color: Color(0xFF64748B)),
+            selectedIcon: Icon(Icons.shield_rounded, color: Color(0xFF0284C7)),
+            label: 'Auditoría',
           ),
-          const Divider(height: 1, color: Color(0xFFE2E8F0)),
-          Expanded(
-            child: _bottomTab == 0
-                ? _buildMonitorTab(snap, saludColor)
-                : _buildAuditoriaUnifiedTab(snap),
+          NavigationDestination(
+            icon: Icon(Icons.receipt_long_outlined, color: Color(0xFF64748B)),
+            selectedIcon: Icon(Icons.receipt_long_rounded, color: Color(0xFF0891B2)),
+            label: 'Registro OC',
           ),
         ],
       ),

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/registro_oc_models.dart';
 import '../models/telemetry_models.dart';
 
 class Ek10Api {
@@ -237,6 +238,59 @@ class Ek10Api {
         'horas': horas,
         'dias': dias,
       },
+    );
+  }
+
+  static const String _auditBaseUrl = 'https://apps.grupovelas.com/control_pagos';
+
+  Future<AuditoriaResponse> fetchAuditoriaSeguimiento({
+    String? q,
+    String? usuario,
+    String? estado,
+    String? nivel,
+    String? fecha,
+    int limit = 250,
+  }) async {
+    final qp = <String, String>{'limit': '$limit'};
+    if (q != null && q.trim().isNotEmpty) qp['q'] = q.trim();
+    if (usuario != null && usuario.isNotEmpty) qp['usuario'] = usuario;
+    if (estado != null && estado.isNotEmpty) qp['estado'] = estado;
+    if (nivel != null && nivel.isNotEmpty) qp['nivel'] = nivel;
+    if (fecha != null && fecha.isNotEmpty) qp['fecha'] = fecha;
+
+    final uri = Uri.parse('$_auditBaseUrl/api/auditoria').replace(queryParameters: qp);
+    final res = await http
+        .get(uri, headers: const {'Accept': 'application/json'})
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('Error HTTP ${res.statusCode}');
+    }
+    final decoded = jsonDecode(res.body);
+    return AuditoriaResponse.fromJson(
+      decoded is Map<String, dynamic> ? decoded : <String, dynamic>{},
+    );
+  }
+
+  Future<EvolucionResponse> fetchAuditoriaEvolucion({
+    int dias = 7,
+    String? usuario,
+    String? fechaFin,
+  }) async {
+    final qp = <String, String>{'dias': '$dias'};
+    if (usuario != null && usuario.isNotEmpty) qp['usuario'] = usuario;
+    if (fechaFin != null && fechaFin.isNotEmpty) qp['fecha_fin'] = fechaFin;
+
+    final uri = Uri.parse('$_auditBaseUrl/api/auditoria/evolucion')
+        .replace(queryParameters: qp);
+    final res = await http
+        .get(uri, headers: const {'Accept': 'application/json'})
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('Error HTTP ${res.statusCode}');
+    }
+    final decoded = jsonDecode(res.body);
+    return EvolucionResponse.fromJson(
+      decoded is Map<String, dynamic> ? decoded : <String, dynamic>{},
     );
   }
 }
