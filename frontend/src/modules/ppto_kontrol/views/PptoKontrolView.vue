@@ -23,6 +23,7 @@ import {
   fetchCarteraHistorial,
   fetchDetalleGuardado,
   fetchHistorialObra,
+  fetchNovedadesKontrol,
   fetchObrasKontrol,
   fetchTelemetriaPptoKontrol,
   generarExplosionObra,
@@ -31,8 +32,10 @@ import {
   limpiarAsignacionNegativos,
   type EscanearPptoKontrolResponse,
   type FilaKontrol,
+  type NovedadesKontrolResponse,
   type ObraKontrol,
   type ObjetivoLimpieza,
+  type RegistroKontrolNuevo,
   type ResumenDiaObra,
   type DetalleGuardado,
   type TarjetaKontrol,
@@ -50,6 +53,10 @@ const loadingObras = ref(false)
 const claveInput = ref('KB2')
 const fechaDesde = ref('2026-12-24')
 const fechaHasta = ref('')
+const novedades = ref<NovedadesKontrolResponse | null>(null)
+const loadingNovedades = ref(false)
+const errorNovedades = ref('')
+const obraExpandidaNovedad = ref<number | null>(null)
 const loadingScan = ref(false)
 const scanProgress = ref(0)
 const scanMessage = ref('')
@@ -929,8 +936,78 @@ async function cambiarHilosEscaneo(w: number) {
   }
 }
 
+const novedadesAgrupadasPorObra = computed(() => {
+  const regs = novedades.value?.registros ?? []
+  const mapaObras = new Map<number, ObraKontrol>()
+  for (const o of obras.value) {
+    mapaObras.set(o.id_obra, o)
+  }
+
+  const grupos = new Map<
+    number,
+    {
+      id_obra: number
+      clave: string
+      nombre: string
+      registros: RegistroKontrolNuevo[]
+      tarjetasSet: Set<number>
+    }
+  >()
+
+  for (const r of regs) {
+    const oid = Number(r.IdObra)
+    let g = grupos.get(oid)
+    if (!g) {
+      const info = mapaObras.get(oid)
+      g = {
+        id_obra: oid,
+        clave: info?.clave || `ID ${oid}`,
+        nombre: info?.nombre || 'Obra en catálogo EK10',
+        registros: [],
+        tarjetasSet: new Set<number>(),
+      }
+      grupos.set(oid, g)
+    }
+    g.registros.push(r)
+    g.tarjetasSet.add(Number(r.IdTarjeta))
+  }
+
+  return Array.from(grupos.values())
+    .map((g) => ({
+      id_obra: g.id_obra,
+      clave: g.clave,
+      nombre: g.nombre,
+      total_registros: g.registros.length,
+      total_tarjetas: g.tarjetasSet.size,
+      tarjetas_ids: Array.from(g.tarjetasSet).sort((a, b) => a - b),
+      registros: g.registros,
+    }))
+    .sort((a, b) => b.total_registros - a.total_registros || a.clave.localeCompare(b.clave))
+})
+
+async function cargarNovedades() {
+  loadingNovedades.value = true
+  errorNovedades.value = ''
+  try {
+    novedades.value = await fetchNovedadesKontrol(
+      fechaDesde.value || undefined,
+      fechaHasta.value || undefined,
+    )
+  } catch (err) {
+    errorNovedades.value = err instanceof Error ? err.message : 'No se pudieron consultar los movimientos.'
+  } finally {
+    loadingNovedades.value = false
+  }
+}
+
+function auditarObraDesdeNovedad(clave: string, idObra: number) {
+  claveInput.value = clave.startsWith('ID ') ? String(idObra) : clave
+  void ejecutarEscaneo()
+}
+
 onMounted(() => {
   void cargarObras()
+  void cargarNovedades()
   void cargarCartera()
   void cargarHilosTelemetria()
 })
@@ -1701,6 +1778,7 @@ onBeforeUnmount(() => {
             max="2100-12-31"
             title="Fecha inicio (hora México) para consultar registros Kontrol nuevos"
             class="px-2.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-400 focus:bg-white transition"
+            @change="cargarNovedades"
           />
           <span class="text-xs text-slate-400">a</span>
           <input
@@ -1710,6 +1788,7 @@ onBeforeUnmount(() => {
             max="2100-12-31"
             title="Fecha fin opcional (vacío = hasta hoy)"
             class="px-2.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-400 focus:bg-white transition"
+            @change="cargarNovedades"
           />
         </div>
 
@@ -1780,18 +1859,113 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- Estado inicial vacío -->
+    <!-- Movimientos recientes detectados por la API (sin tocar Aryve) -->
     <section
       v-if="!resultado && !loadingScan"
-      class="rounded-2xl bg-white border border-dashed border-slate-200 p-8 sm:p-12 text-center space-y-2"
+      class="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-sm space-y-3"
     >
-      <Layers :size="28" class="mx-auto text-slate-300" />
-      <p class="text-sm font-semibold text-slate-700">
-        Selecciona o escribe una obra vigente para auditar su Presupuesto Kontrol
-      </p>
-      <p class="text-xs text-slate-400 max-w-md mx-auto">
-        Analiza en segundos todas las tarjetas del árbol WBS, identifica contratos fraccionados y señala saldos negativos o topes en $0.
-      </p>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <span>Obras con movimiento en Kontrol</span>
+            <span
+              v-if="novedades"
+              class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70"
+            >
+              {{ novedades.registros.length }} registros · {{ novedadesAgrupadasPorObra.length }} obras
+            </span>
+          </h3>
+          <p class="text-[11px] text-slate-500 mt-0.5">
+            Consultado directo de la API de solo lectura (sin carga a Aryve). Haz clic en <strong>Auditar</strong> para revisar solo esas tarjetas.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          :disabled="loadingNovedades"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition cursor-pointer disabled:opacity-50"
+          @click="cargarNovedades"
+        >
+          <Loader2 v-if="loadingNovedades" :size="13" class="animate-spin" />
+          <RefreshCw v-else :size="13" />
+          <span>Actualizar lista</span>
+        </button>
+      </div>
+
+      <div
+        v-if="errorNovedades"
+        class="rounded-xl bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 text-xs"
+      >
+        {{ errorNovedades }}
+      </div>
+
+      <div
+        v-else-if="loadingNovedades && !novedades"
+        class="py-6 text-center text-xs text-slate-400 flex items-center justify-center gap-2"
+      >
+        <Loader2 :size="15" class="animate-spin" />
+        <span>Consultando movimientos recientes en API Kontrol...</span>
+      </div>
+
+      <div
+        v-else-if="novedadesAgrupadasPorObra.length === 0"
+        class="rounded-xl bg-slate-50 border border-dashed border-slate-200 py-6 text-center text-xs text-slate-500"
+      >
+        Sin registros Kontrol nuevos en el rango seleccionado ({{ fechaDesde || '2026-12-24' }} a {{ fechaHasta || 'hoy' }}).
+      </div>
+
+      <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+        <div
+          v-for="item in novedadesAgrupadasPorObra"
+          :key="item.id_obra"
+          class="rounded-xl border border-slate-200/90 bg-slate-50/50 p-3 flex flex-col justify-between gap-2.5 hover:border-slate-300 transition"
+        >
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[11px] font-bold">
+                  {{ item.clave }}
+                </span>
+                <span class="text-[11px] text-slate-400 font-mono">IdObra: {{ item.id_obra }}</span>
+              </div>
+              <p class="text-xs font-medium text-slate-700 truncate mt-1" :title="item.nombre">
+                {{ item.nombre }}
+              </p>
+            </div>
+            <button
+              type="button"
+              class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold transition cursor-pointer"
+              @click="auditarObraDesdeNovedad(item.clave, item.id_obra)"
+            >
+              <span>Auditar</span>
+            </button>
+          </div>
+
+          <div class="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-200/70">
+            <span>
+              <strong class="text-slate-800">{{ item.total_tarjetas }}</strong> tarjeta(s) ·
+              <strong class="text-slate-800">{{ item.total_registros }}</strong> registro(s)
+            </span>
+            <button
+              type="button"
+              class="text-rose-600 hover:text-rose-700 font-semibold cursor-pointer"
+              @click="obraExpandidaNovedad = obraExpandidaNovedad === item.id_obra ? null : item.id_obra"
+            >
+              {{ obraExpandidaNovedad === item.id_obra ? 'Ocultar IDs' : 'Ver datos API' }}
+            </button>
+          </div>
+
+          <div
+            v-if="obraExpandidaNovedad === item.id_obra"
+            class="rounded-lg bg-white border border-slate-200 p-2 text-[10px] font-mono text-slate-600 max-h-28 overflow-y-auto space-y-0.5"
+          >
+            <div v-for="reg in item.registros" :key="reg.IdRegistroKontrol" class="flex justify-between gap-2">
+              <span>Reg #{{ reg.IdRegistroKontrol }}</span>
+              <span>Tarjeta {{ reg.IdTarjeta }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- Resultados -->

@@ -109,6 +109,42 @@ export interface EscanearJobStatus {
   error?: string | null
 }
 
+export interface RegistroKontrolNuevo {
+  IdRegistroKontrol: number
+  IdTarjeta: number
+  IdObra: number
+}
+
+export interface NovedadesKontrolResponse {
+  ok: boolean
+  desde?: string | null
+  hasta?: string | null
+  total_coincidencias?: number | null
+  paginas_leidas?: number
+  hay_mas?: boolean
+  ultimo_id?: number
+  registros: RegistroKontrolNuevo[]
+}
+
+export async function fetchNovedadesKontrol(
+  desde?: string,
+  hasta?: string,
+): Promise<NovedadesKontrolResponse> {
+  const qs = new URLSearchParams()
+  if (desde) qs.set('desde', desde)
+  if (hasta) qs.set('hasta', hasta)
+  const query = qs.toString() ? `?${qs.toString()}` : ''
+  const res = await fetch(`${API_BASE}/ppto-kontrol/novedades${query}`, {
+    headers: authHeaders(),
+    credentials: 'include',
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Error HTTP ${res.status}`)
+  }
+  return res.json()
+}
+
 export async function iniciarEscaneoPptoKontrol(
   claveObra: string,
   forzar = false,
