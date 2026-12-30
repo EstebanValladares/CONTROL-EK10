@@ -133,10 +133,11 @@ export async function fetchNovedadesKontrol(
   const qs = new URLSearchParams()
   if (desde) qs.set('desde', desde)
   if (hasta) qs.set('hasta', hasta)
-  const query = qs.toString() ? `?${qs.toString()}` : ''
-  const res = await fetch(`${API_BASE}/ppto-kontrol/novedades${query}`, {
+  qs.set('_t', String(Date.now()))
+  const res = await fetch(`${API_BASE}/ppto-kontrol/novedades?${qs.toString()}`, {
     headers: authHeaders(),
     credentials: 'include',
+    cache: 'no-store',
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
