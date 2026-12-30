@@ -56,7 +56,6 @@ const fechaHasta = ref('')
 const novedades = ref<NovedadesKontrolResponse | null>(null)
 const loadingNovedades = ref(false)
 const errorNovedades = ref('')
-const obraExpandidaNovedad = ref<number | null>(null)
 const obraSeleccionadaId = ref<number | null>(null)
 const busquedaObraNovedad = ref('')
 const loadingScan = ref(false)
@@ -998,6 +997,11 @@ const novedadesFiltradas = computed(() => {
   )
 })
 
+const obraNovedadSeleccionada = computed(() => {
+  if (obraSeleccionadaId.value === null) return null
+  return novedadesAgrupadasPorObra.value.find((o) => o.id_obra === obraSeleccionadaId.value) ?? null
+})
+
 async function cargarNovedades() {
   loadingNovedades.value = true
   errorNovedades.value = ''
@@ -1013,10 +1017,27 @@ async function cargarNovedades() {
   }
 }
 
-function auditarObraDesdeNovedad(clave: string, idObra: number) {
+function seleccionarObraNovedad(clave: string, idObra: number) {
   obraSeleccionadaId.value = idObra
   claveInput.value = clave.startsWith('ID ') ? String(idObra) : clave
-  void ejecutarEscaneo()
+  if (!loadingScan.value) {
+    resultado.value = null
+  }
+}
+
+async function detenerEscaneoEnCurso() {
+  activeScanSeq++
+  detenerPolling()
+  loadingScan.value = false
+  scanMessage.value = 'Escaneo detenido.'
+  try {
+    await fetch(`${import.meta.env.VITE_API_URL ?? '/api/v1'}/ppto-kontrol/telemetria/abortar`, {
+      method: 'POST',
+      credentials: 'include',
+    })
+  } catch {
+    // ignore
+  }
 }
 
 onMounted(() => {
@@ -1807,14 +1828,25 @@ onBeforeUnmount(() => {
         </div>
 
         <button
+          v-if="!loadingScan"
           type="submit"
-          :disabled="bloquearPeticionesAryve || loadingScan"
+          :disabled="bloquearPeticionesAryve"
           title="Audita en Aryve únicamente las tarjetas con registros Kontrol en el rango de fechas"
           class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold shadow-sm transition cursor-pointer shrink-0"
         >
-          <Loader2 v-if="loadingScan" :size="16" class="animate-spin" />
-          <RefreshCw v-else :size="16" />
-          <span>{{ loadingScan ? 'Escaneando obra...' : 'Escanear obra' }}</span>
+          <RefreshCw :size="16" />
+          <span>Escanear obra</span>
+        </button>
+
+        <button
+          v-else
+          type="button"
+          title="Detener el escaneo en curso"
+          class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold shadow-sm transition cursor-pointer shrink-0"
+          @click="detenerEscaneoEnCurso"
+        >
+          <Loader2 :size="16" class="animate-spin" />
+          <span>Detener escaneo</span>
         </button>
 
         <button
@@ -1923,7 +1955,7 @@ onBeforeUnmount(() => {
             :key="item.id_obra"
             class="p-3 transition cursor-pointer hover:bg-slate-50/90"
             :class="obraSeleccionadaId === item.id_obra ? 'bg-sky-50/80 border-l-4 border-l-[#0069aa]' : ''"
-            @click="auditarObraDesdeNovedad(item.clave, item.id_obra)"
+            @click="seleccionarObraNovedad(item.clave, item.id_obra)"
           >
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
@@ -1942,26 +1974,8 @@ onBeforeUnmount(() => {
               </span>
             </div>
 
-            <div class="mt-2 flex items-center justify-between text-[11px] text-slate-500">
-              <span>{{ item.total_registros }} registro(s)</span>
-              <button
-                type="button"
-                class="text-sky-700 hover:text-sky-900 font-semibold cursor-pointer"
-                @click.stop="obraExpandidaNovedad = obraExpandidaNovedad === item.id_obra ? null : item.id_obra"
-              >
-                {{ obraExpandidaNovedad === item.id_obra ? 'Ocultar IDs' : 'Ver IDs API' }}
-              </button>
-            </div>
-
-            <div
-              v-if="obraExpandidaNovedad === item.id_obra"
-              class="mt-2 rounded-lg bg-slate-100/80 border border-slate-200 p-2 text-[10px] font-mono text-slate-600 max-h-24 overflow-y-auto space-y-0.5"
-              @click.stop
-            >
-              <div v-for="reg in item.registros" :key="reg.IdRegistroKontrol" class="flex justify-between gap-2">
-                <span>Reg #{{ reg.IdRegistroKontrol }}</span>
-                <span>Tarj {{ reg.IdTarjeta }}</span>
-              </div>
+            <div class="mt-1.5 text-[11px] text-slate-500">
+              <span>{{ item.total_registros }} registro(s) Kontrol</span>
             </div>
           </div>
         </div>
@@ -1990,9 +2004,74 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
+          <!-- Datos de la API para la obra seleccionada (sin escaneo a Aryve) -->
+          <template v-if="!resultado && !loadingScan && obraNovedadSeleccionada">
+            <div class="rounded-xl bg-gradient-to-r from-[#0069aa] to-blue-600 text-white px-4 py-2.5 shadow-xs flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/15 shrink-0">
+                  OBRA
+                </span>
+                <span class="text-xs sm:text-sm font-bold truncate">
+                  {{ obraNovedadSeleccionada.clave }} — {{ obraNovedadSeleccionada.nombre }}
+                </span>
+              </div>
+              <span class="text-[11px] text-sky-100 font-mono shrink-0">
+                IdObra: {{ obraNovedadSeleccionada.id_obra }}
+              </span>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2.5">
+              <div class="rounded-xl bg-slate-50/80 border border-slate-200/80 p-3">
+                <p class="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">Registros Kontrol</p>
+                <p class="mt-0.5 text-lg font-bold text-slate-900">{{ obraNovedadSeleccionada.total_registros }}</p>
+              </div>
+              <div class="rounded-xl bg-slate-50/80 border border-slate-200/80 p-3">
+                <p class="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">Tarjetas únicas</p>
+                <p class="mt-0.5 text-lg font-bold text-sky-700">{{ obraNovedadSeleccionada.total_tarjetas }}</p>
+              </div>
+              <div class="rounded-xl bg-slate-50/80 border border-slate-200/80 p-3">
+                <p class="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">Rango API</p>
+                <p class="mt-0.5 text-xs font-semibold text-slate-700 truncate">
+                  {{ fechaDesde || '2026-12-24' }} → {{ fechaHasta || 'hoy' }}
+                </p>
+              </div>
+            </div>
+
+            <div class="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <div class="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[11px] font-semibold text-slate-600">
+                <span>Registros devueltos por get_registros_kontrol_nuevos.php</span>
+                <span class="text-slate-400">Solo lectura (sin llamadas a Aryve)</span>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full border-collapse text-xs">
+                  <thead>
+                    <tr class="bg-slate-100/80 text-[10px] font-bold uppercase text-slate-600 border-b border-slate-200">
+                      <th class="px-3 py-2 text-left w-12">#</th>
+                      <th class="px-3 py-2 text-left">IdRegistroKontrol</th>
+                      <th class="px-3 py-2 text-left">IdTarjeta</th>
+                      <th class="px-3 py-2 text-left">IdObra</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100 font-mono">
+                    <tr
+                      v-for="(reg, idx) in obraNovedadSeleccionada.registros"
+                      :key="reg.IdRegistroKontrol"
+                      class="hover:bg-slate-50/80"
+                    >
+                      <td class="px-3 py-1.5 text-slate-400">{{ idx + 1 }}</td>
+                      <td class="px-3 py-1.5 font-semibold text-slate-800">{{ reg.IdRegistroKontrol }}</td>
+                      <td class="px-3 py-1.5 text-sky-700 font-semibold">{{ reg.IdTarjeta }}</td>
+                      <td class="px-3 py-1.5 text-slate-500">{{ reg.IdObra }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </template>
+
           <!-- Estado inicial vacío -->
           <div
-            v-if="!resultado && !loadingScan"
+            v-if="!resultado && !loadingScan && !obraNovedadSeleccionada"
             class="h-full min-h-[320px] flex flex-col items-center justify-center text-center p-6 space-y-2"
           >
             <Layers :size="30" class="text-slate-300" />
@@ -2000,7 +2079,7 @@ onBeforeUnmount(() => {
               Selecciona una obra en el recuadro OBRAS
             </p>
             <p class="text-xs text-slate-400 max-w-md">
-              Al hacer clic en una obra de la izquierda, se auditan en Aryve únicamente sus tarjetas con movimiento y se muestran aquí por Frente y Partida.
+              Al hacer clic en una obra de la izquierda verás los registros que trajo la API (sin escanear Aryve). Para auditar en vivo, usa el botón <strong>Escanear obra</strong> arriba.
             </p>
           </div>
 
