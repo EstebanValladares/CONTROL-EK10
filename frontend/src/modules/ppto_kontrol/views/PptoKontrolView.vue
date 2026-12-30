@@ -1282,69 +1282,101 @@ onBeforeUnmount(() => {
       </aside>
 
       <!-- 2. Negativas guardadas (centro en escritorio, al final en móvil) -->
-      <section class="order-3 xl:order-2 w-full rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3.5 sm:p-4 space-y-3 min-w-0 overflow-hidden">
+      <section class="order-3 xl:order-2 w-full h-full rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3.5 sm:p-4 flex flex-col gap-3 min-w-0 overflow-hidden">
         <div v-if="loadingDetalle" class="py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
           <Loader2 :size="16" class="animate-spin text-rose-500" />
           <span>Cargando registro guardado...</span>
         </div>
 
-        <div v-else-if="!detalleGuardado && obraHistorialNovedad" class="space-y-3">
-          <div class="flex flex-wrap items-start justify-between gap-2">
+        <template v-else-if="!detalleGuardado && obraHistorialNovedad">
+          <div class="flex flex-wrap items-start justify-between gap-2 shrink-0">
             <div class="flex items-start gap-2 min-w-0">
               <span class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0">{{ obraHistorialNovedad.clave }}</span>
+              <span class="px-2 py-1 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-extrabold uppercase tracking-wider shrink-0">API</span>
               <div class="min-w-0">
                 <p class="text-xs sm:text-sm font-semibold text-slate-800 leading-snug">{{ obraHistorialNovedad.nombre }}</p>
                 <p class="text-[11px] text-slate-400 mt-0.5">
-                  Detectada por API Kontrol · {{ obraHistorialNovedad.total_tarjetas }} tarjeta(s) · {{ obraHistorialNovedad.total_registros }} registro(s)
+                  Detectada por API Kontrol · IdObra {{ obraHistorialNovedad.id_obra }} · Aún sin escaneo guardado
                 </p>
               </div>
             </div>
+          </div>
 
-            <div class="flex flex-wrap items-center gap-1.5">
+          <div class="grid grid-cols-3 gap-2 text-center shrink-0">
+            <div class="rounded-xl bg-amber-50/70 border border-amber-100 p-2.5">
+              <p class="text-lg font-bold text-amber-600 tabular-nums">{{ obraHistorialNovedad.total_tarjetas }}</p>
+              <p class="text-[10px] font-medium text-slate-500 uppercase">Tarjetas API</p>
+            </div>
+            <div class="rounded-xl bg-rose-50/50 border border-rose-100 p-2.5">
+              <p class="text-lg font-bold text-rose-700 tabular-nums">{{ obraHistorialNovedad.total_registros }}</p>
+              <p class="text-[10px] font-semibold text-rose-700/80 uppercase">Registros API</p>
+            </div>
+            <div class="rounded-xl bg-emerald-50/50 border border-emerald-100 p-2.5">
+              <p class="text-lg font-bold text-emerald-700 tabular-nums">0</p>
+              <p class="text-[10px] font-semibold text-emerald-700/80 uppercase">Corregidos</p>
+            </div>
+          </div>
+
+          <div class="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
+            <div class="relative flex-1">
+              <Search :size="13" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+              <input
+                v-model="filtroDetalle"
+                type="text"
+                placeholder="Filtrar IdRegistroKontrol o IdTarjeta..."
+                class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 focus:bg-white"
+              />
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
               <button
                 type="button"
-                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition cursor-pointer"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold shadow-xs transition cursor-pointer"
                 @click="auditarObraDesdeHistorial(obraHistorialNovedad.clave)"
               >
-                <RefreshCw :size="13" />
+                <RefreshCw :size="12" />
                 <span>Escanear y guardar</span>
               </button>
+
               <button
                 type="button"
                 :disabled="bloquearPeticionesAryve || generandoExplosion || limpiandoTodo"
-                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-45 text-white text-xs font-semibold transition cursor-pointer"
-                @click="generarExplosionDesdeHistorial"
+                title="Ejecuta GenerarExplosionKontrol en Aryve para esta obra"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 disabled:opacity-45 disabled:cursor-not-allowed text-rose-700 text-[11px] font-semibold shadow-xs transition cursor-pointer"
+                @click="generarExplosionDesdeHistorial()"
               >
-                <Loader2 v-if="generandoExplosion" :size="13" class="animate-spin" />
-                <span>Generar explosión</span>
+                <Loader2 v-if="generandoExplosion" :size="12" class="animate-spin" />
+                <GitBranch v-else :size="12" />
+                <span>{{ generandoExplosion ? 'Generando explosión...' : 'Generar explosión' }}</span>
               </button>
             </div>
           </div>
 
-          <div class="rounded-xl border border-slate-200 overflow-hidden">
-            <div class="px-3 py-2 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-              Registros Kontrol de la API (aún sin escaneo guardado en Historial)
-            </div>
-            <div class="max-h-72 overflow-y-auto">
-              <table class="w-full border-collapse text-xs">
-                <thead>
-                  <tr class="bg-slate-100/80 text-[10px] font-bold uppercase text-slate-600 border-b border-slate-200">
-                    <th class="px-3 py-1.5 text-left">IdRegistroKontrol</th>
-                    <th class="px-3 py-1.5 text-left">IdTarjeta</th>
-                    <th class="px-3 py-1.5 text-left">IdObra</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100 font-mono">
-                  <tr v-for="reg in obraHistorialNovedad.registros" :key="reg.IdRegistroKontrol" class="hover:bg-slate-50">
-                    <td class="px-3 py-1.5 font-semibold text-slate-800">{{ reg.IdRegistroKontrol }}</td>
-                    <td class="px-3 py-1.5 text-sky-700 font-semibold">{{ reg.IdTarjeta }}</td>
-                    <td class="px-3 py-1.5 text-slate-500">{{ reg.IdObra }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+          <div class="flex-1 min-h-[260px] max-h-[460px] rounded-xl border border-slate-200 overflow-y-auto">
+            <table class="w-full border-collapse text-xs">
+              <thead class="sticky top-0 z-10 bg-slate-100 text-[10px] font-bold uppercase text-slate-600 border-b border-slate-200">
+                <tr>
+                  <th class="px-3 py-2 text-left w-12">#</th>
+                  <th class="px-3 py-2 text-left">IdRegistroKontrol</th>
+                  <th class="px-3 py-2 text-left">IdTarjeta</th>
+                  <th class="px-3 py-2 text-left">IdObra</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 font-mono">
+                <tr
+                  v-for="(reg, idx) in obraHistorialNovedad.registros.filter(r => !filtroDetalle.trim() || String(r.IdRegistroKontrol).includes(filtroDetalle.trim()) || String(r.IdTarjeta).includes(filtroDetalle.trim()))"
+                  :key="reg.IdRegistroKontrol"
+                  class="hover:bg-slate-50"
+                >
+                  <td class="px-3 py-1.5 text-slate-400">{{ idx + 1 }}</td>
+                  <td class="px-3 py-1.5 font-semibold text-slate-800">{{ reg.IdRegistroKontrol }}</td>
+                  <td class="px-3 py-1.5 text-sky-700 font-semibold">{{ reg.IdTarjeta }}</td>
+                  <td class="px-3 py-1.5 text-slate-500">{{ reg.IdObra }}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-        </div>
+        </template>
 
         <div v-else-if="!detalleGuardado" class="py-12 text-center space-y-2">
           <History :size="26" class="mx-auto text-slate-300" />
@@ -1356,6 +1388,11 @@ onBeforeUnmount(() => {
           <div class="flex flex-wrap items-start justify-between gap-2">
             <div class="flex items-start gap-2 min-w-0">
               <span class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0">{{ detalleGuardado.clave }}</span>
+              <span
+                v-if="obraHistorialNovedad"
+                class="px-2 py-1 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-extrabold uppercase tracking-wider shrink-0"
+                title="Esta obra también tiene movimientos recientes en la API Kontrol"
+              >API</span>
               <div class="min-w-0">
                 <p class="text-xs sm:text-sm font-semibold text-slate-800 leading-snug">{{ detalleGuardado.nombre }}</p>
                 <p class="text-[11px] text-slate-400 mt-0.5">Guardado: {{ fmtFecha(detalleGuardado.fecha_escaneo) }}</p>
