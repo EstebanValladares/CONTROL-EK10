@@ -188,8 +188,10 @@ interface OcAgrupada {
   archivos_faltantes: number
   guardado: number
   editado: number
+  solicitud_eliminar: number
   eliminado: number
   enviado: number
+  ultimo_estado: SemaforoEstado
   eventos: AuditoriaEvento[]
 }
 
@@ -217,15 +219,22 @@ const ocAgrupadas = computed<OcAgrupada[]>(() => {
         archivos_faltantes: ev.archivos_faltantes || 0,
         guardado: 0,
         editado: 0,
+        solicitud_eliminar: 0,
         eliminado: 0,
         enviado: 0,
+        ultimo_estado: ev.estado_semaforo,
         eventos: [],
       }
       mapa.set(key, grp)
     }
     grp.eventos.push(ev)
+    if (ev.fecha_hora > grp.ultima_fecha) {
+      grp.ultima_fecha = ev.fecha_hora
+      grp.ultimo_estado = ev.estado_semaforo
+    }
     if (ev.estado_semaforo === 'GUARDADO') grp.guardado += 1
     else if (ev.estado_semaforo === 'EDITADO') grp.editado += 1
+    else if (ev.estado_semaforo === 'SOLICITUD_ELIMINAR') grp.solicitud_eliminar += 1
     else if (ev.estado_semaforo === 'ELIMINADO') grp.eliminado += 1
     else if (ev.estado_semaforo === 'ENVIADO') grp.enviado += 1
 
@@ -276,6 +285,7 @@ const resumenVisible = computed<AuditoriaResumen>(() => {
   return {
     guardados: src.filter((e) => e.estado_semaforo === 'GUARDADO').length,
     editados: src.filter((e) => e.estado_semaforo === 'EDITADO').length,
+    solicitudes_eliminar: src.filter((e) => e.estado_semaforo === 'SOLICITUD_ELIMINAR').length,
     eliminados: src.filter((e) => e.estado_semaforo === 'ELIMINADO').length,
     enviados: src.filter((e) => e.estado_semaforo === 'ENVIADO').length,
     total: src.length,
@@ -298,6 +308,7 @@ const opcionesEstado = [
   { value: '', label: 'Todos los estados' },
   { value: 'GUARDADO', label: '🟡 Guardado / En captura' },
   { value: 'EDITADO', label: '🟣 Editado' },
+  { value: 'SOLICITUD_ELIMINAR', label: '🟠 Solicitud Eliminar' },
   { value: 'ELIMINADO', label: '🔴 Eliminado' },
   { value: 'ENVIADO', label: '🟢 Enviado' },
 ]
@@ -310,6 +321,13 @@ function badgeConfig(estado: SemaforoEstado) {
         dot: 'bg-amber-400',
         pill: 'bg-amber-50 text-amber-800 border-amber-300/80',
         row: 'bg-amber-50/35 hover:bg-amber-50/70',
+      }
+    case 'SOLICITUD_ELIMINAR':
+      return {
+        label: 'Solicitud Eliminar',
+        dot: 'bg-orange-500',
+        pill: 'bg-orange-50 text-orange-800 border-orange-300/80',
+        row: 'bg-orange-50/35 hover:bg-orange-50/70',
       }
     case 'ELIMINADO':
       return {
@@ -461,62 +479,76 @@ onBeforeUnmount(() => {
 
     <!-- VISTA INTERNA 1: SEGUIMIENTO -->
     <template v-if="tabActiva === 'seguimiento'">
-      <!-- Semáforo Resumen -->
-      <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <!-- Semáforo Resumen Compacto (5 tarjetas) -->
+      <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
         <button
           type="button"
           @click="filtroEstado = filtroEstado === 'GUARDADO' ? '' : 'GUARDADO'"
-          class="rounded-2xl border p-4 text-left transition cursor-pointer bg-white"
+          class="rounded-xl border px-3 py-2.5 text-left transition cursor-pointer bg-white"
           :class="filtroEstado === 'GUARDADO' ? 'border-amber-400 ring-2 ring-amber-200/60' : 'border-slate-200 hover:border-amber-300'"
         >
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-amber-700">Guardados / Captura</span>
-            <span class="h-3 w-3 rounded-full bg-amber-400"></span>
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-amber-700 truncate">Guardados</span>
+            <span class="h-2.5 w-2.5 rounded-full bg-amber-400 shrink-0"></span>
           </div>
-          <p class="mt-1.5 text-2xl font-extrabold text-slate-900 font-mono">{{ resumenVisible.guardados }}</p>
-          <p class="text-[11px] text-slate-500 mt-0.5">Pendientes de envío o con faltantes</p>
+          <p class="mt-0.5 text-xl font-extrabold text-slate-900 font-mono leading-tight">{{ resumenVisible.guardados }}</p>
+          <p class="text-[10px] text-slate-500 truncate">Pendientes de envío</p>
         </button>
 
         <button
           type="button"
           @click="filtroEstado = filtroEstado === 'EDITADO' ? '' : 'EDITADO'"
-          class="rounded-2xl border p-4 text-left transition cursor-pointer bg-white"
+          class="rounded-xl border px-3 py-2.5 text-left transition cursor-pointer bg-white"
           :class="filtroEstado === 'EDITADO' ? 'border-purple-400 ring-2 ring-purple-200/60' : 'border-slate-200 hover:border-purple-300'"
         >
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-purple-700">Editados</span>
-            <Pencil :size="14" class="text-purple-500" />
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-purple-700 truncate">Editados</span>
+            <Pencil :size="13" class="text-purple-500 shrink-0" />
           </div>
-          <p class="mt-1.5 text-2xl font-extrabold text-slate-900 font-mono">{{ resumenVisible.editados }}</p>
-          <p class="text-[11px] text-slate-500 mt-0.5">Modificaciones registradas</p>
+          <p class="mt-0.5 text-xl font-extrabold text-slate-900 font-mono leading-tight">{{ resumenVisible.editados }}</p>
+          <p class="text-[10px] text-slate-500 truncate">Modificaciones</p>
+        </button>
+
+        <button
+          type="button"
+          @click="filtroEstado = filtroEstado === 'SOLICITUD_ELIMINAR' ? '' : 'SOLICITUD_ELIMINAR'"
+          class="rounded-xl border px-3 py-2.5 text-left transition cursor-pointer bg-white"
+          :class="filtroEstado === 'SOLICITUD_ELIMINAR' ? 'border-orange-400 ring-2 ring-orange-200/60' : 'border-slate-200 hover:border-orange-300'"
+        >
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-orange-700 truncate">Solicitud Eliminar</span>
+            <span class="h-2.5 w-2.5 rounded-full bg-orange-500 shrink-0"></span>
+          </div>
+          <p class="mt-0.5 text-xl font-extrabold text-slate-900 font-mono leading-tight">{{ resumenVisible.solicitudes_eliminar ?? 0 }}</p>
+          <p class="text-[10px] text-slate-500 truncate">Peticiones de borrado</p>
         </button>
 
         <button
           type="button"
           @click="filtroEstado = filtroEstado === 'ELIMINADO' ? '' : 'ELIMINADO'"
-          class="rounded-2xl border p-4 text-left transition cursor-pointer bg-white"
+          class="rounded-xl border px-3 py-2.5 text-left transition cursor-pointer bg-white"
           :class="filtroEstado === 'ELIMINADO' ? 'border-rose-400 ring-2 ring-rose-200/60' : 'border-slate-200 hover:border-rose-300'"
         >
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-rose-700">Eliminados</span>
-            <Trash2 :size="14" class="text-rose-500" />
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-rose-700 truncate">Eliminados</span>
+            <Trash2 :size="13" class="text-rose-500 shrink-0" />
           </div>
-          <p class="mt-1.5 text-2xl font-extrabold text-slate-900 font-mono">{{ resumenVisible.eliminados }}</p>
-          <p class="text-[11px] text-slate-500 mt-0.5">Borrados después de guardar</p>
+          <p class="mt-0.5 text-xl font-extrabold text-slate-900 font-mono leading-tight">{{ resumenVisible.eliminados }}</p>
+          <p class="text-[10px] text-slate-500 truncate">Borrados confirmados</p>
         </button>
 
         <button
           type="button"
           @click="filtroEstado = filtroEstado === 'ENVIADO' ? '' : 'ENVIADO'"
-          class="rounded-2xl border p-4 text-left transition cursor-pointer bg-white"
+          class="col-span-2 sm:col-span-1 rounded-xl border px-3 py-2.5 text-left transition cursor-pointer bg-white"
           :class="filtroEstado === 'ENVIADO' ? 'border-emerald-400 ring-2 ring-emerald-200/60' : 'border-slate-200 hover:border-emerald-300'"
         >
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Enviados a BI</span>
-            <CheckCircle2 :size="14" class="text-emerald-500" />
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 truncate">Enviados a BI</span>
+            <CheckCircle2 :size="13" class="text-emerald-500 shrink-0" />
           </div>
-          <p class="mt-1.5 text-2xl font-extrabold text-slate-900 font-mono">{{ resumenVisible.enviados }}</p>
-          <p class="text-[11px] text-slate-500 mt-0.5">Programación confirmada</p>
+          <p class="mt-0.5 text-xl font-extrabold text-slate-900 font-mono leading-tight">{{ resumenVisible.enviados }}</p>
+          <p class="text-[10px] text-slate-500 truncate">Programación confirmada</p>
         </button>
       </section>
 
@@ -647,34 +679,41 @@ onBeforeUnmount(() => {
                 <span class="font-mono text-[10px] shrink-0">{{ g.ultima_fecha }}</span>
               </div>
 
-              <!-- 4 etapas -->
-              <div class="grid grid-cols-4 gap-1.5 pt-1 border-t border-slate-100 text-[10px] font-bold">
+              <!-- 5 etapas (solo resalta el último estado vigente de la OC) -->
+              <div class="grid grid-cols-5 gap-1 pt-1 border-t border-slate-100 text-[9.5px] font-bold">
                 <div
-                  class="flex items-center justify-center gap-1 py-1 rounded-lg border"
-                  :class="g.guardado > 0 ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-slate-50 border-slate-100 text-slate-300'"
+                  class="flex items-center justify-center gap-0.5 py-1 rounded-lg border"
+                  :class="g.ultimo_estado === 'GUARDADO' ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-slate-50 border-slate-100 text-slate-300'"
                 >
-                  <Check v-if="g.guardado > 0" :size="11" />
+                  <Check v-if="g.ultimo_estado === 'GUARDADO'" :size="10" />
                   <span>Guard.</span>
                 </div>
                 <div
-                  class="flex items-center justify-center gap-1 py-1 rounded-lg border"
-                  :class="g.editado > 0 ? 'bg-violet-50 border-violet-200 text-violet-800' : 'bg-slate-50 border-slate-100 text-slate-300'"
+                  class="flex items-center justify-center gap-0.5 py-1 rounded-lg border"
+                  :class="g.ultimo_estado === 'EDITADO' ? 'bg-violet-50 border-violet-200 text-violet-800' : 'bg-slate-50 border-slate-100 text-slate-300'"
                 >
-                  <Check v-if="g.editado > 0" :size="11" />
+                  <Check v-if="g.ultimo_estado === 'EDITADO'" :size="10" />
                   <span>Edit.</span>
                 </div>
                 <div
-                  class="flex items-center justify-center gap-1 py-1 rounded-lg border"
-                  :class="g.eliminado > 0 ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-slate-50 border-slate-100 text-slate-300'"
+                  class="flex items-center justify-center gap-0.5 py-1 rounded-lg border"
+                  :class="g.ultimo_estado === 'SOLICITUD_ELIMINAR' ? 'bg-orange-50 border-orange-200 text-orange-800' : 'bg-slate-50 border-slate-100 text-slate-300'"
                 >
-                  <Check v-if="g.eliminado > 0" :size="11" />
+                  <Check v-if="g.ultimo_estado === 'SOLICITUD_ELIMINAR'" :size="10" />
+                  <span>Sol.El.</span>
+                </div>
+                <div
+                  class="flex items-center justify-center gap-0.5 py-1 rounded-lg border"
+                  :class="g.ultimo_estado === 'ELIMINADO' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-slate-50 border-slate-100 text-slate-300'"
+                >
+                  <Check v-if="g.ultimo_estado === 'ELIMINADO'" :size="10" />
                   <span>Elim.</span>
                 </div>
                 <div
-                  class="flex items-center justify-center gap-1 py-1 rounded-lg border"
-                  :class="g.enviado > 0 ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-slate-50 border-slate-100 text-slate-300'"
+                  class="flex items-center justify-center gap-0.5 py-1 rounded-lg border"
+                  :class="g.ultimo_estado === 'ENVIADO' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-slate-50 border-slate-100 text-slate-300'"
                 >
-                  <Check v-if="g.enviado > 0" :size="11" />
+                  <Check v-if="g.ultimo_estado === 'ENVIADO'" :size="10" />
                   <span>Env.</span>
                 </div>
               </div>
@@ -705,6 +744,7 @@ onBeforeUnmount(() => {
                   <th class="px-4 py-3">Concepto / Rubro</th>
                   <th class="px-3 py-3 text-center whitespace-nowrap">Guardado</th>
                   <th class="px-3 py-3 text-center whitespace-nowrap">Editado</th>
+                  <th class="px-3 py-3 text-center whitespace-nowrap">Solicitud Eliminar</th>
                   <th class="px-3 py-3 text-center whitespace-nowrap">Eliminado</th>
                   <th class="px-3 py-3 text-center whitespace-nowrap">Enviado</th>
                   <th class="px-4 py-3 text-right whitespace-nowrap">Importe</th>
@@ -714,7 +754,7 @@ onBeforeUnmount(() => {
               </thead>
               <tbody class="divide-y divide-slate-100 text-xs">
                 <tr v-if="ocAgrupadas.length === 0">
-                  <td colspan="10" class="px-6 py-12 text-center text-slate-400">
+                  <td colspan="11" class="px-6 py-12 text-center text-slate-400">
                     {{ cargando ? 'Cargando movimientos...' : 'No hay registros que coincidan con los filtros.' }}
                   </td>
                 </tr>
@@ -755,12 +795,12 @@ onBeforeUnmount(() => {
                       </span>
                     </td>
 
-                    <!-- 4 Columnas de Proceso -->
+                    <!-- 5 Columnas de Proceso (solo marca el último estado actual) -->
                     <td class="px-3 py-2.5 text-center">
                       <span
-                        v-if="g.guardado > 0"
+                        v-if="g.ultimo_estado === 'GUARDADO'"
                         class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-amber-100 text-amber-700 border border-amber-300 font-bold"
-                        :title="`Guardado (${g.guardado}x)`"
+                        title="Estado actual: Guardado"
                       >
                         <Check :size="13" />
                       </span>
@@ -769,9 +809,9 @@ onBeforeUnmount(() => {
 
                     <td class="px-3 py-2.5 text-center">
                       <span
-                        v-if="g.editado > 0"
+                        v-if="g.ultimo_estado === 'EDITADO'"
                         class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-violet-100 text-violet-700 border border-violet-300 font-bold"
-                        :title="`Editado (${g.editado}x)`"
+                        title="Estado actual: Editado"
                       >
                         <Check :size="13" />
                       </span>
@@ -780,9 +820,20 @@ onBeforeUnmount(() => {
 
                     <td class="px-3 py-2.5 text-center">
                       <span
-                        v-if="g.eliminado > 0"
+                        v-if="g.ultimo_estado === 'SOLICITUD_ELIMINAR'"
+                        class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-orange-100 text-orange-700 border border-orange-300 font-bold"
+                        title="Estado actual: Solicitud Eliminar"
+                      >
+                        <Check :size="13" />
+                      </span>
+                      <span v-else class="inline-block w-2.5 h-2.5 rounded-full bg-slate-200"></span>
+                    </td>
+
+                    <td class="px-3 py-2.5 text-center">
+                      <span
+                        v-if="g.ultimo_estado === 'ELIMINADO'"
                         class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-rose-100 text-rose-700 border border-rose-300 font-bold"
-                        :title="`Eliminado (${g.eliminado}x)`"
+                        title="Estado actual: Eliminado"
                       >
                         <Check :size="13" />
                       </span>
@@ -791,9 +842,9 @@ onBeforeUnmount(() => {
 
                     <td class="px-3 py-2.5 text-center">
                       <span
-                        v-if="g.enviado > 0"
+                        v-if="g.ultimo_estado === 'ENVIADO'"
                         class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-300 font-bold"
-                        :title="`Enviado a BI (${g.enviado}x)`"
+                        title="Estado actual: Enviado a BI"
                       >
                         <Check :size="13" />
                       </span>
@@ -819,7 +870,7 @@ onBeforeUnmount(() => {
 
                   <!-- Línea de tiempo expandible de esa OC -->
                   <tr v-if="expandidoOcKey === g.key">
-                    <td colspan="10" class="bg-slate-50/80 px-6 py-3 border-t border-slate-200">
+                    <td colspan="11" class="bg-slate-50/80 px-6 py-3 border-t border-slate-200">
                       <div class="space-y-1.5">
                         <p class="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 mb-2">
                           Historial de movimientos ({{ g.eventos.length }})

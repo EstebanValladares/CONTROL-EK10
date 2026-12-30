@@ -1,4 +1,4 @@
-export type SemaforoEstado = 'GUARDADO' | 'EDITADO' | 'ELIMINADO' | 'ENVIADO'
+export type SemaforoEstado = 'GUARDADO' | 'EDITADO' | 'SOLICITUD_ELIMINAR' | 'ELIMINADO' | 'ENVIADO'
 export type NivelLogger = 'OK' | 'ADVERTENCIA' | 'ERROR'
 
 export interface AuditoriaEvento {
@@ -33,6 +33,7 @@ export interface AuditoriaEvento {
 export interface AuditoriaResumen {
   guardados: number
   editados: number
+  solicitudes_eliminar?: number
   eliminados: number
   enviados: number
   errores?: number

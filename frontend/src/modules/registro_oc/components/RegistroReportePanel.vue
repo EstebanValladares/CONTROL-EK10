@@ -303,57 +303,57 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="space-y-4 w-full max-w-full overflow-x-clip">
-    <!-- Tarjetas de Salud del Logger -->
-    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <!-- Tarjetas de Salud del Logger (compactas) -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
       <button
         type="button"
         @click="filtroNivel = filtroNivel === 'ERROR' ? '' : 'ERROR'"
-        class="rounded-2xl border p-4 text-left transition cursor-pointer bg-white"
+        class="rounded-xl border px-3 py-2.5 text-left transition cursor-pointer bg-white"
         :class="filtroNivel === 'ERROR' ? 'border-rose-400 ring-2 ring-rose-200/60' : 'border-slate-200 hover:border-rose-300'"
       >
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-bold uppercase tracking-wider text-rose-700">Errores Críticos</span>
-          <AlertOctagon :size="16" class="text-rose-500" />
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-rose-700 truncate">Errores Críticos</span>
+          <AlertOctagon :size="13" class="text-rose-500 shrink-0" />
         </div>
-        <p class="mt-1.5 text-2xl font-extrabold text-slate-900 font-mono">{{ metricas.errores }}</p>
-        <p class="text-[11px] text-slate-500 mt-0.5">Fallos de servidor, BI o SQLite</p>
+        <p class="mt-0.5 text-xl font-extrabold text-slate-900 font-mono leading-tight">{{ metricas.errores }}</p>
+        <p class="text-[10px] text-slate-500 truncate">Fallos de servidor, BI o SQLite</p>
       </button>
 
       <button
         type="button"
         @click="filtroNivel = filtroNivel === 'ADVERTENCIA' ? '' : 'ADVERTENCIA'"
-        class="rounded-2xl border p-4 text-left transition cursor-pointer bg-white"
+        class="rounded-xl border px-3 py-2.5 text-left transition cursor-pointer bg-white"
         :class="filtroNivel === 'ADVERTENCIA' ? 'border-amber-400 ring-2 ring-amber-200/60' : 'border-slate-200 hover:border-amber-300'"
       >
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-bold uppercase tracking-wider text-amber-700">Faltantes / Validación</span>
-          <AlertTriangle :size="16" class="text-amber-500" />
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-amber-700 truncate">Faltantes / Validación</span>
+          <AlertTriangle :size="13" class="text-amber-500 shrink-0" />
         </div>
-        <p class="mt-1.5 text-2xl font-extrabold text-slate-900 font-mono">{{ metricas.advertencias }}</p>
-        <p class="text-[11px] text-slate-500 mt-0.5">Archivos faltantes o reglas 400/403</p>
+        <p class="mt-0.5 text-xl font-extrabold text-slate-900 font-mono leading-tight">{{ metricas.advertencias }}</p>
+        <p class="text-[10px] text-slate-500 truncate">Archivos faltantes o reglas 400/403</p>
       </button>
 
       <button
         type="button"
         @click="filtroNivel = filtroNivel === 'OK' ? '' : 'OK'"
-        class="rounded-2xl border p-4 text-left transition cursor-pointer bg-white"
+        class="rounded-xl border px-3 py-2.5 text-left transition cursor-pointer bg-white"
         :class="filtroNivel === 'OK' ? 'border-emerald-400 ring-2 ring-emerald-200/60' : 'border-slate-200 hover:border-emerald-300'"
       >
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Guardados OK</span>
-          <CheckCircle2 :size="16" class="text-emerald-500" />
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 truncate">Guardados OK</span>
+          <CheckCircle2 :size="13" class="text-emerald-500 shrink-0" />
         </div>
-        <p class="mt-1.5 text-2xl font-extrabold text-slate-900 font-mono">{{ metricas.ok }}</p>
-        <p class="text-[11px] text-slate-500 mt-0.5">Operaciones sin incidencias</p>
+        <p class="mt-0.5 text-xl font-extrabold text-slate-900 font-mono leading-tight">{{ metricas.ok }}</p>
+        <p class="text-[10px] text-slate-500 truncate">Operaciones sin incidencias</p>
       </button>
 
-      <div class="rounded-2xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-600">Tasa de Éxito</span>
-          <ShieldCheck :size="16" class="text-cyan-600" />
+      <div class="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-600 truncate">Tasa de Éxito</span>
+          <ShieldCheck :size="13" class="text-cyan-600 shrink-0" />
         </div>
-        <p class="mt-1.5 text-2xl font-extrabold text-slate-900 font-mono">{{ metricas.tasa }}%</p>
-        <p class="text-[11px] text-slate-500 mt-0.5">Sobre {{ metricas.total }} eventos registrados</p>
+        <p class="mt-0.5 text-xl font-extrabold text-slate-900 font-mono leading-tight">{{ metricas.tasa }}%</p>
+        <p class="text-[10px] text-slate-500 truncate">Sobre {{ metricas.total }} eventos registrados</p>
       </div>
     </section>
 

@@ -312,41 +312,41 @@ onMounted(() => cargarEvolucion())
 <template>
   <div class="space-y-4 w-full max-w-full overflow-x-clip">
     <!-- KPIs del Periodo -->
-    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-      <div class="rounded-2xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-600">Total Movimientos</span>
-          <TrendingUp :size="16" class="text-cyan-600" />
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+      <div class="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-600 truncate">Total Movimientos</span>
+          <TrendingUp :size="13" class="text-cyan-600 shrink-0" />
         </div>
-        <p class="mt-1.5 text-2xl font-extrabold text-slate-900 font-mono">{{ resumenPeriodo.total }}</p>
-        <p class="text-[11px] text-slate-500 mt-0.5">Últimos {{ rango }} días</p>
+        <p class="mt-0.5 text-xl font-extrabold text-slate-900 font-mono leading-tight">{{ resumenPeriodo.total }}</p>
+        <p class="text-[10px] text-slate-500 truncate">Últimos {{ rango }} días</p>
       </div>
 
-      <div class="rounded-2xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Buenos Registros</span>
-          <CheckCircle2 :size="16" class="text-emerald-500" />
+      <div class="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 truncate">Buenos Registros</span>
+          <CheckCircle2 :size="13" class="text-emerald-500 shrink-0" />
         </div>
-        <p class="mt-1.5 text-2xl font-extrabold text-slate-900 font-mono">{{ resumenPeriodo.buenos }}</p>
-        <p class="text-[11px] text-slate-500 mt-0.5">{{ resumenPeriodo.enviados }} enviados a BI</p>
+        <p class="mt-0.5 text-xl font-extrabold text-slate-900 font-mono leading-tight">{{ resumenPeriodo.buenos }}</p>
+        <p class="text-[10px] text-slate-500 truncate">{{ resumenPeriodo.enviados }} enviados a BI</p>
       </div>
 
-      <div class="rounded-2xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-bold uppercase tracking-wider text-rose-700">Fallos / Caídas</span>
-          <AlertOctagon :size="16" class="text-rose-500" />
+      <div class="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-rose-700 truncate">Fallos / Caídas</span>
+          <AlertOctagon :size="13" class="text-rose-500 shrink-0" />
         </div>
-        <p class="mt-1.5 text-2xl font-extrabold text-slate-900 font-mono">{{ resumenPeriodo.errores }}</p>
-        <p class="text-[11px] text-slate-500 mt-0.5">{{ resumenPeriodo.eliminados }} eliminados</p>
+        <p class="mt-0.5 text-xl font-extrabold text-slate-900 font-mono leading-tight">{{ resumenPeriodo.errores }}</p>
+        <p class="text-[10px] text-slate-500 truncate">{{ resumenPeriodo.eliminados }} eliminados</p>
       </div>
 
-      <div class="rounded-2xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-700">Importe Capturado</span>
-          <CalendarDays :size="16" class="text-indigo-500" />
+      <div class="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-700 truncate">Importe Capturado</span>
+          <CalendarDays :size="13" class="text-indigo-500 shrink-0" />
         </div>
-        <p class="mt-1.5 text-2xl font-extrabold text-slate-900 font-mono">{{ formatMoney(resumenPeriodo.monto) }}</p>
-        <p class="text-[11px] text-slate-500 mt-0.5">Programado en el periodo</p>
+        <p class="mt-0.5 text-xl font-extrabold text-slate-900 font-mono leading-tight">{{ formatMoney(resumenPeriodo.monto) }}</p>
+        <p class="text-[10px] text-slate-500 truncate">Programado en el periodo</p>
       </div>
     </section>
 
