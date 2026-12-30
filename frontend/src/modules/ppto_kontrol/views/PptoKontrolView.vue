@@ -57,6 +57,8 @@ const novedades = ref<NovedadesKontrolResponse | null>(null)
 const loadingNovedades = ref(false)
 const errorNovedades = ref('')
 const obraExpandidaNovedad = ref<number | null>(null)
+const obraSeleccionadaId = ref<number | null>(null)
+const busquedaObraNovedad = ref('')
 const loadingScan = ref(false)
 const scanProgress = ref(0)
 const scanMessage = ref('')
@@ -985,6 +987,17 @@ const novedadesAgrupadasPorObra = computed(() => {
     .sort((a, b) => b.total_registros - a.total_registros || a.clave.localeCompare(b.clave))
 })
 
+const novedadesFiltradas = computed(() => {
+  const q = busquedaObraNovedad.value.trim().toLowerCase()
+  if (!q) return novedadesAgrupadasPorObra.value
+  return novedadesAgrupadasPorObra.value.filter(
+    (o) =>
+      o.clave.toLowerCase().includes(q) ||
+      o.nombre.toLowerCase().includes(q) ||
+      String(o.id_obra).includes(q),
+  )
+})
+
 async function cargarNovedades() {
   loadingNovedades.value = true
   errorNovedades.value = ''
@@ -1001,6 +1014,7 @@ async function cargarNovedades() {
 }
 
 function auditarObraDesdeNovedad(clave: string, idObra: number) {
+  obraSeleccionadaId.value = idObra
   claveInput.value = clave.startsWith('ID ') ? String(idObra) : clave
   void ejecutarEscaneo()
 }
@@ -1832,25 +1846,6 @@ onBeforeUnmount(() => {
       </p>
 
       <div
-        v-if="loadingScan"
-        class="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 space-y-2"
-      >
-        <div class="flex items-center justify-between gap-2 text-xs text-slate-600 font-medium">
-          <span class="flex items-center gap-2 min-w-0">
-            <Loader2 :size="14" class="animate-spin text-rose-500 shrink-0" />
-            <span class="truncate">{{ scanMessage || 'Escaneando obra...' }}</span>
-          </span>
-          <span class="font-bold text-slate-800 shrink-0">{{ scanProgress }}%</span>
-        </div>
-        <div class="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
-          <div
-            class="h-full rounded-full bg-slate-900 transition-all duration-300"
-            :style="{ width: `${Math.min(100, Math.max(5, scanProgress))}%` }"
-          />
-        </div>
-      </div>
-
-      <div
         v-if="errorMsg"
         class="rounded-xl bg-rose-50 border border-rose-200 text-rose-700 px-3.5 py-2.5 text-xs sm:text-sm flex items-center gap-2"
       >
@@ -1859,269 +1854,271 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- Movimientos recientes detectados por la API (sin tocar Aryve) -->
-    <section
-      v-if="!resultado && !loadingScan"
-      class="rounded-2xl bg-white border border-slate-200/80 p-4 sm:p-5 shadow-sm space-y-3"
-    >
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <span>Obras con movimiento en Kontrol</span>
-            <span
-              v-if="novedades"
-              class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70"
-            >
-              {{ novedades.registros.length }} registros · {{ novedadesAgrupadasPorObra.length }} obras
-            </span>
-          </h3>
-          <p class="text-[11px] text-slate-500 mt-0.5">
-            Consultado directo de la API de solo lectura (sin carga a Aryve). Haz clic en <strong>Auditar</strong> para revisar solo esas tarjetas.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          :disabled="loadingNovedades"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition cursor-pointer disabled:opacity-50"
-          @click="cargarNovedades"
-        >
-          <Loader2 v-if="loadingNovedades" :size="13" class="animate-spin" />
-          <RefreshCw v-else :size="13" />
-          <span>Actualizar lista</span>
-        </button>
-      </div>
-
-      <div
-        v-if="errorNovedades"
-        class="rounded-xl bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 text-xs"
-      >
-        {{ errorNovedades }}
-      </div>
-
-      <div
-        v-else-if="loadingNovedades && !novedades"
-        class="py-6 text-center text-xs text-slate-400 flex items-center justify-center gap-2"
-      >
-        <Loader2 :size="15" class="animate-spin" />
-        <span>Consultando movimientos recientes en API Kontrol...</span>
-      </div>
-
-      <div
-        v-else-if="novedadesAgrupadasPorObra.length === 0"
-        class="rounded-xl bg-slate-50 border border-dashed border-slate-200 py-6 text-center text-xs text-slate-500"
-      >
-        Sin registros Kontrol nuevos en el rango seleccionado ({{ fechaDesde || '2026-12-24' }} a {{ fechaHasta || 'hoy' }}).
-      </div>
-
-      <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-        <div
-          v-for="item in novedadesAgrupadasPorObra"
-          :key="item.id_obra"
-          class="rounded-xl border border-slate-200/90 bg-slate-50/50 p-3 flex flex-col justify-between gap-2.5 hover:border-slate-300 transition"
-        >
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[11px] font-bold">
-                  {{ item.clave }}
-                </span>
-                <span class="text-[11px] text-slate-400 font-mono">IdObra: {{ item.id_obra }}</span>
-              </div>
-              <p class="text-xs font-medium text-slate-700 truncate mt-1" :title="item.nombre">
-                {{ item.nombre }}
-              </p>
+    <!-- Layout de 2 recuadros: OBRAS (izquierda con scroll) + Detalle de tarjetas (derecha con scroll) -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:h-[calc(100vh-250px)] lg:min-h-[520px]">
+      <!-- Recuadro izquierdo: OBRAS -->
+      <aside class="lg:col-span-4 xl:col-span-3 flex flex-col max-h-[380px] lg:max-h-none lg:h-full rounded-2xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
+        <div class="px-3.5 py-3 border-b border-slate-100 bg-slate-50/70 space-y-2.5 shrink-0">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="px-2 py-0.5 rounded-md bg-[#0069aa] text-white text-[11px] font-extrabold uppercase tracking-wider">
+                OBRAS
+              </span>
+              <span
+                v-if="novedades"
+                class="text-[11px] font-semibold text-slate-500 tabular-nums truncate"
+              >
+                {{ novedadesFiltradas.length }} · {{ novedades.registros.length }} reg.
+              </span>
             </div>
             <button
               type="button"
-              class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold transition cursor-pointer"
-              @click="auditarObraDesdeNovedad(item.clave, item.id_obra)"
+              :disabled="loadingNovedades"
+              title="Actualizar lista de obras con movimiento"
+              class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-600 transition cursor-pointer disabled:opacity-50 shrink-0"
+              @click="cargarNovedades"
             >
-              <span>Auditar</span>
+              <Loader2 v-if="loadingNovedades" :size="12" class="animate-spin" />
+              <RefreshCw v-else :size="12" />
+              <span>Actualizar</span>
             </button>
           </div>
 
-          <div class="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-200/70">
-            <span>
-              <strong class="text-slate-800">{{ item.total_tarjetas }}</strong> tarjeta(s) ·
-              <strong class="text-slate-800">{{ item.total_registros }}</strong> registro(s)
-            </span>
-            <button
-              type="button"
-              class="text-rose-600 hover:text-rose-700 font-semibold cursor-pointer"
-              @click="obraExpandidaNovedad = obraExpandidaNovedad === item.id_obra ? null : item.id_obra"
-            >
-              {{ obraExpandidaNovedad === item.id_obra ? 'Ocultar IDs' : 'Ver datos API' }}
-            </button>
+          <div class="relative">
+            <Search :size="13" class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <input
+              v-model="busquedaObraNovedad"
+              type="text"
+              placeholder="Buscar obra en movimientos..."
+              class="w-full pl-8 pr-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400"
+            />
+          </div>
+        </div>
+
+        <div class="flex-1 overflow-y-auto divide-y divide-slate-100">
+          <div
+            v-if="errorNovedades"
+            class="m-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 text-xs"
+          >
+            {{ errorNovedades }}
           </div>
 
           <div
-            v-if="obraExpandidaNovedad === item.id_obra"
-            class="rounded-lg bg-white border border-slate-200 p-2 text-[10px] font-mono text-slate-600 max-h-28 overflow-y-auto space-y-0.5"
+            v-else-if="loadingNovedades && !novedades"
+            class="py-10 px-4 text-center text-xs text-slate-400 flex flex-col items-center gap-2"
           >
-            <div v-for="reg in item.registros" :key="reg.IdRegistroKontrol" class="flex justify-between gap-2">
-              <span>Reg #{{ reg.IdRegistroKontrol }}</span>
-              <span>Tarjeta {{ reg.IdTarjeta }}</span>
+            <Loader2 :size="18" class="animate-spin text-sky-600" />
+            <span>Consultando movimientos en API Kontrol...</span>
+          </div>
+
+          <div
+            v-else-if="novedadesFiltradas.length === 0"
+            class="py-10 px-4 text-center text-xs text-slate-400"
+          >
+            Sin obras con movimiento en el rango ({{ fechaDesde || '2026-12-24' }} a {{ fechaHasta || 'hoy' }}).
+          </div>
+
+          <div
+            v-for="item in novedadesFiltradas"
+            :key="item.id_obra"
+            class="p-3 transition cursor-pointer hover:bg-slate-50/90"
+            :class="obraSeleccionadaId === item.id_obra ? 'bg-sky-50/80 border-l-4 border-l-[#0069aa]' : ''"
+            @click="auditarObraDesdeNovedad(item.clave, item.id_obra)"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[11px] font-bold">
+                    {{ item.clave }}
+                  </span>
+                  <span class="text-[10px] text-slate-400 font-mono">#{{ item.id_obra }}</span>
+                </div>
+                <p class="text-xs font-medium text-slate-700 truncate mt-1" :title="item.nombre">
+                  {{ item.nombre }}
+                </p>
+              </div>
+              <span class="shrink-0 px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[10px] font-bold tabular-nums">
+                {{ item.total_tarjetas }} tarj.
+              </span>
+            </div>
+
+            <div class="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+              <span>{{ item.total_registros }} registro(s)</span>
+              <button
+                type="button"
+                class="text-sky-700 hover:text-sky-900 font-semibold cursor-pointer"
+                @click.stop="obraExpandidaNovedad = obraExpandidaNovedad === item.id_obra ? null : item.id_obra"
+              >
+                {{ obraExpandidaNovedad === item.id_obra ? 'Ocultar IDs' : 'Ver IDs API' }}
+              </button>
+            </div>
+
+            <div
+              v-if="obraExpandidaNovedad === item.id_obra"
+              class="mt-2 rounded-lg bg-slate-100/80 border border-slate-200 p-2 text-[10px] font-mono text-slate-600 max-h-24 overflow-y-auto space-y-0.5"
+              @click.stop
+            >
+              <div v-for="reg in item.registros" :key="reg.IdRegistroKontrol" class="flex justify-between gap-2">
+                <span>Reg #{{ reg.IdRegistroKontrol }}</span>
+                <span>Tarj {{ reg.IdTarjeta }}</span>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </section>
+      </aside>
 
-    <!-- Resultados -->
-    <template v-if="resultado">
-      <!-- Obra activa + KPIs -->
-      <div class="space-y-3">
-        <div class="flex flex-wrap items-center gap-2 px-1">
-          <span
-            class="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold"
+      <!-- Recuadro derecho: Información de tarjetas estilo Reporte de Insumos -->
+      <div class="lg:col-span-8 xl:col-span-9 flex flex-col min-h-[420px] lg:h-full rounded-2xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
+        <div class="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-4">
+          <!-- Progreso de escaneo dentro del recuadro derecho -->
+          <div
+            v-if="loadingScan"
+            class="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-3 space-y-2"
           >
-            {{ resultado.obra.clave }}
-          </span>
-          <span class="text-xs sm:text-sm font-medium text-slate-700">
-            {{ resultado.obra.nombre }}
-          </span>
-        </div>
-
-        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div class="rounded-2xl bg-white border border-slate-200/80 p-3.5 sm:p-4 shadow-sm">
-            <p class="text-[11px] font-medium text-slate-500 uppercase tracking-wide">
-              Tarjetas WBS
-            </p>
-            <p class="mt-1 text-xl sm:text-2xl font-bold text-slate-900">
-              {{ resultado.resumen.total_tarjetas_wbs }}
-            </p>
-            <p class="text-[11px] text-slate-400 mt-0.5">
-              {{ resultado.resumen.total_con_kontrol }} con Kontrol asignado
-            </p>
-          </div>
-
-          <div class="rounded-2xl bg-white border border-slate-200/80 p-3.5 sm:p-4 shadow-sm">
-            <p class="text-[11px] font-medium text-slate-500 uppercase tracking-wide">
-              Fraccionadas
-            </p>
-            <p class="mt-1 text-xl sm:text-2xl font-bold text-amber-600">
-              {{ resultado.resumen.total_fraccionadas }}
-            </p>
-            <p class="text-[11px] text-slate-400 mt-0.5">
-              2 o más contratos (#1, #2...)
-            </p>
-          </div>
-
-          <div class="rounded-2xl bg-white border border-slate-200/80 p-3.5 sm:p-4 shadow-sm">
-            <p class="text-[11px] font-medium text-slate-500 uppercase tracking-wide">
-              Tarjetas c/ Negativos
-            </p>
-            <p class="mt-1 text-xl sm:text-2xl font-bold text-rose-600">
-              {{ resultado.resumen.total_anomalias }}
-            </p>
-            <p class="text-[11px] text-slate-400 mt-0.5">
-              Con IDs negativos en Suministros
-            </p>
-          </div>
-
-          <div class="rounded-2xl bg-white border border-slate-200/80 p-3.5 sm:p-4 shadow-sm">
-            <p class="text-[11px] font-medium text-slate-500 uppercase tracking-wide">
-              Suministros Negativos
-            </p>
-            <p class="mt-1 text-xl sm:text-2xl font-bold text-rose-700">
-              {{ resultado.resumen.total_suministros_negativos ?? resultado.resumen.monto_negativo_total }}
-            </p>
-            <p class="text-[11px] text-slate-400 mt-0.5">
-              Total de insumos con ID &lt; 0
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <!-- Filtros -->
-      <section class="rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3.5 sm:p-4 space-y-3">
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div class="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              class="px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer"
-              :class="
-                filtroVista === 'anomalias'
-                  ? 'bg-rose-600 text-white shadow-sm'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
-              "
-              @click="filtroVista = 'anomalias'"
-            >
-              Solo anomalías ({{ resultado.resumen.total_anomalias }})
-            </button>
-            <button
-              type="button"
-              class="px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer"
-              :class="
-                filtroVista === 'fraccionadas'
-                  ? 'bg-amber-600 text-white shadow-sm'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
-              "
-              @click="filtroVista = 'fraccionadas'"
-            >
-              Fraccionadas ({{ resultado.resumen.total_fraccionadas }})
-            </button>
-            <button
-              type="button"
-              class="px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer"
-              :class="
-                filtroVista === 'todas'
-                  ? 'bg-slate-900 text-white shadow-sm'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
-              "
-              @click="filtroVista = 'todas'"
-            >
-              Todas ({{ resultado.resumen.total_con_kontrol }})
-            </button>
-          </div>
-
-          <div class="relative w-full sm:w-72">
-            <Search
-              :size="14"
-              class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-            />
-            <input
-              v-model="busquedaTexto"
-              type="text"
-              placeholder="Filtrar por código, clave o frente..."
-              class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 focus:bg-white"
-            />
-          </div>
-        </div>
-
-        <!-- Sin coincidencias -->
-        <div
-          v-if="tarjetasFiltradas.length === 0"
-          class="py-10 text-center space-y-1.5"
-        >
-          <CheckCircle2 :size="26" class="mx-auto text-emerald-500" />
-          <p class="text-sm font-semibold text-slate-700">
-            No hay tarjetas en este filtro
-          </p>
-          <p class="text-xs text-slate-400">
-            Cambia de pestaña o limpia el filtro de búsqueda para ver más registros.
-          </p>
-        </div>
-
-        <!-- Vista seccionada por Frente (1.1, 1.2, 2.1...) y Partida -->
-        <div v-else class="space-y-4">
-          <!-- Banner de Obra estilo reporte -->
-          <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-sky-700 text-white px-3.5 py-2.5 shadow-sm">
-            <div class="flex items-center gap-2.5 min-w-0">
-              <span class="px-2 py-0.5 rounded bg-sky-500/40 border border-sky-300/40 text-[10px] font-bold uppercase tracking-wider shrink-0">
-                Obra
+            <div class="flex items-center justify-between gap-2 text-xs text-slate-600 font-medium">
+              <span class="flex items-center gap-2 min-w-0">
+                <Loader2 :size="14" class="animate-spin text-sky-600 shrink-0" />
+                <span class="truncate">{{ scanMessage || 'Escaneando obra...' }}</span>
               </span>
-              <span class="text-xs sm:text-sm font-bold truncate">
-                {{ resultado.obra.clave }} — {{ resultado.obra.nombre }}
-              </span>
+              <span class="font-bold text-slate-800 shrink-0">{{ scanProgress }}%</span>
             </div>
-            <div class="flex items-center gap-2.5 shrink-0">
+            <div class="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+              <div
+                class="h-full rounded-full bg-[#0069aa] transition-all duration-300"
+                :style="{ width: `${Math.min(100, Math.max(5, scanProgress))}%` }"
+              />
+            </div>
+          </div>
+
+          <!-- Estado inicial vacío -->
+          <div
+            v-if="!resultado && !loadingScan"
+            class="h-full min-h-[320px] flex flex-col items-center justify-center text-center p-6 space-y-2"
+          >
+            <Layers :size="30" class="text-slate-300" />
+            <p class="text-sm font-semibold text-slate-700">
+              Selecciona una obra en el recuadro OBRAS
+            </p>
+            <p class="text-xs text-slate-400 max-w-md">
+              Al hacer clic en una obra de la izquierda, se auditan en Aryve únicamente sus tarjetas con movimiento y se muestran aquí por Frente y Partida.
+            </p>
+          </div>
+
+          <!-- Resultados -->
+          <template v-if="resultado">
+            <!-- Barra OBRA estilo Reporte de Insumos -->
+            <div class="rounded-xl bg-gradient-to-r from-[#0069aa] to-blue-600 text-white px-4 py-2.5 shadow-xs flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/15 shrink-0">
+                  OBRA
+                </span>
+                <span class="text-xs sm:text-sm font-bold truncate">
+                  {{ resultado.obra.clave }} — {{ resultado.obra.nombre }}
+                </span>
+              </div>
               <span class="text-[11px] text-sky-100 font-medium shrink-0">
                 {{ tarjetasFiltradas.length }} tarjetas en {{ gruposPorFrente.length }} frentes
               </span>
             </div>
-          </div>
+
+            <!-- KPIs compactos -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div class="rounded-xl bg-slate-50/80 border border-slate-200/80 p-3">
+                <p class="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">Tarjetas WBS</p>
+                <p class="mt-0.5 text-lg font-bold text-slate-900">{{ resultado.resumen.total_tarjetas_wbs }}</p>
+                <p class="text-[10px] text-slate-400">{{ resultado.resumen.total_con_kontrol }} con Kontrol</p>
+              </div>
+              <div class="rounded-xl bg-slate-50/80 border border-slate-200/80 p-3">
+                <p class="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">Fraccionadas</p>
+                <p class="mt-0.5 text-lg font-bold text-amber-600">{{ resultado.resumen.total_fraccionadas }}</p>
+                <p class="text-[10px] text-slate-400">2+ contratos</p>
+              </div>
+              <div class="rounded-xl bg-slate-50/80 border border-slate-200/80 p-3">
+                <p class="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">c/ Negativos</p>
+                <p class="mt-0.5 text-lg font-bold text-rose-600">{{ resultado.resumen.total_anomalias }}</p>
+                <p class="text-[10px] text-slate-400">Con ID &lt; 0</p>
+              </div>
+              <div class="rounded-xl bg-slate-50/80 border border-slate-200/80 p-3">
+                <p class="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">Suministros Neg.</p>
+                <p class="mt-0.5 text-lg font-bold text-rose-700">
+                  {{ resultado.resumen.total_suministros_negativos ?? resultado.resumen.monto_negativo_total }}
+                </p>
+                <p class="text-[10px] text-slate-400">Total insumos &lt; 0</p>
+              </div>
+            </div>
+
+            <!-- Filtros -->
+            <div class="space-y-3">
+              <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    class="px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer"
+                    :class="
+                      filtroVista === 'anomalias'
+                        ? 'bg-rose-600 text-white shadow-sm'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                    "
+                    @click="filtroVista = 'anomalias'"
+                  >
+                    Solo anomalías ({{ resultado.resumen.total_anomalias }})
+                  </button>
+                  <button
+                    type="button"
+                    class="px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer"
+                    :class="
+                      filtroVista === 'fraccionadas'
+                        ? 'bg-amber-600 text-white shadow-sm'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                    "
+                    @click="filtroVista = 'fraccionadas'"
+                  >
+                    Fraccionadas ({{ resultado.resumen.total_fraccionadas }})
+                  </button>
+                  <button
+                    type="button"
+                    class="px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer"
+                    :class="
+                      filtroVista === 'todas'
+                        ? 'bg-slate-900 text-white shadow-sm'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                    "
+                    @click="filtroVista = 'todas'"
+                  >
+                    Todas ({{ resultado.resumen.total_con_kontrol }})
+                  </button>
+                </div>
+
+                <div class="relative w-full sm:w-64">
+                  <Search
+                    :size="14"
+                    class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                  />
+                  <input
+                    v-model="busquedaTexto"
+                    type="text"
+                    placeholder="Filtrar por código, clave o frente..."
+                    class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 focus:bg-white"
+                  />
+                </div>
+              </div>
+
+              <!-- Sin coincidencias -->
+              <div
+                v-if="tarjetasFiltradas.length === 0"
+                class="py-10 text-center space-y-1.5"
+              >
+                <CheckCircle2 :size="26" class="mx-auto text-emerald-500" />
+                <p class="text-sm font-semibold text-slate-700">
+                  No hay tarjetas en este filtro
+                </p>
+                <p class="text-xs text-slate-400">
+                  Cambia de pestaña o limpia el filtro de búsqueda para ver más registros.
+                </p>
+              </div>
+
+              <!-- Vista seccionada por Frente y Partida -->
+              <div v-else class="space-y-4">
 
           <div
             v-if="limpiandoTodo"
@@ -2488,8 +2485,11 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
-      </section>
-    </template>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
     </div>
 
     <!-- Modal elegante de confirmación de limpieza (desktop centrado / móvil bottom-sheet) -->
