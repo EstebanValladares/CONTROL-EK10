@@ -296,12 +296,44 @@ const corregidosAgrupados = computed(() => {
 
 const serieInvertida = computed(() => [...serie.value].reverse())
 
+type CarteraItem = ResumenDiaObra & { es_api?: boolean; id_obra_api?: number }
+
+const carteraCombinada = computed<CarteraItem[]>(() => {
+  const existentes = new Set(cartera.value.map((o) => o.clave.toUpperCase()))
+  const base: CarteraItem[] = cartera.value.map((o) => ({ ...o }))
+  for (const nov of novedadesAgrupadasPorObra.value) {
+    const cl = nov.clave.toUpperCase()
+    if (!cl || cl.startsWith('ID ') || existentes.has(cl)) continue
+    existentes.add(cl)
+    base.push({
+      clave: nov.clave,
+      nombre: nov.nombre,
+      fecha: fechaDesde.value || '2026-12-24',
+      total_tarjetas: nov.total_tarjetas,
+      total_fraccionadas: 0,
+      tarjetas_con_negativos: 0,
+      total_suministros_negativos: 0,
+      nuevos: nov.total_registros,
+      resueltos: 0,
+      es_api: true,
+      id_obra_api: nov.id_obra,
+    })
+  }
+  return base
+})
+
 const carteraFiltrada = computed(() => {
   const q = busquedaCartera.value.trim().toLowerCase()
-  if (!q) return cartera.value
-  return cartera.value.filter(
+  if (!q) return carteraCombinada.value
+  return carteraCombinada.value.filter(
     (o) => o.clave.toLowerCase().includes(q) || (o.nombre ?? '').toLowerCase().includes(q),
   )
+})
+
+const obraHistorialNovedad = computed(() => {
+  if (!obraHistorial.value) return null
+  const cl = obraHistorial.value.toUpperCase()
+  return novedadesAgrupadasPorObra.value.find((n) => n.clave.toUpperCase() === cl) ?? null
 })
 
 const chartSemana = computed(() => {
@@ -746,12 +778,15 @@ const generandoExplosion = ref(false)
 
 async function generarExplosionDesdeHistorial() {
   if (bloquearPeticionesAryve) return
-  if (!detalleGuardado.value || generandoExplosion.value) return
+  if (generandoExplosion.value) return
+  const targetClave = detalleGuardado.value?.clave ?? obraHistorialNovedad.value?.clave
+  const targetId = detalleGuardado.value?.id_obra ?? obraHistorialNovedad.value?.id_obra ?? null
+  if (!targetClave) return
   generandoExplosion.value = true
   try {
     const res = await generarExplosionObra({
-      id_obra: detalleGuardado.value.id_obra ?? null,
-      clave_obra: detalleGuardado.value.clave,
+      id_obra: targetId,
+      clave_obra: targetClave,
     })
     errorMsg.value = ''
     limpiarMessage.value = `Explosión generada para ${res.clave} (Tabulador ${res.id_tabulador}) en ${res.duracion_segundos}s.`
@@ -760,6 +795,12 @@ async function generarExplosionDesdeHistorial() {
   } finally {
     generandoExplosion.value = false
   }
+}
+
+function auditarObraDesdeHistorial(clave: string) {
+  claveInput.value = clave
+  tabActiva.value = 'auditoria'
+  void ejecutarEscaneo()
 }
 
 function cerrarModalLimpiar() {
@@ -1075,10 +1116,10 @@ onBeforeUnmount(() => {
           <History :size="15" class="shrink-0" />
           <span class="truncate">Historial</span>
           <span
-            v-if="cartera.length"
+            v-if="carteraCombinada.length"
             class="px-1.5 py-0.5 rounded-md text-[10px] font-bold shrink-0"
             :class="tabActiva === 'historial' ? 'bg-rose-50 text-rose-600' : 'bg-slate-200/70 text-slate-600'"
-          >{{ cartera.length }}</span>
+          >{{ carteraCombinada.length }}</span>
         </button>
         <button
           type="button"
@@ -1212,11 +1253,18 @@ onBeforeUnmount(() => {
               @click="seleccionarObra(o.clave)"
             >
               <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold">{{ o.clave }}</span>
+                <span class="text-xs font-bold flex items-center gap-1.5">
+                  <span>{{ o.clave }}</span>
+                  <span
+                    v-if="o.es_api"
+                    class="px-1 py-0.2 rounded text-[9px] font-semibold uppercase"
+                    :class="obraHistorial === o.clave ? 'bg-sky-500/30 text-sky-100' : 'bg-sky-50 text-sky-700 border border-sky-200'"
+                  >API</span>
+                </span>
                 <span
                   class="text-xs font-bold tabular-nums shrink-0"
-                  :class="obraHistorial === o.clave ? 'text-white' : o.total_suministros_negativos > 0 ? 'text-rose-600' : 'text-emerald-600'"
-                >{{ o.total_suministros_negativos }}</span>
+                  :class="obraHistorial === o.clave ? 'text-white' : o.es_api ? 'text-sky-600' : o.total_suministros_negativos > 0 ? 'text-rose-600' : 'text-emerald-600'"
+                >{{ o.es_api ? `${o.total_tarjetas} tarj.` : o.total_suministros_negativos }}</span>
               </div>
               <div class="flex items-center justify-between gap-2 mt-0.5">
                 <span class="text-[10px] truncate min-w-0" :class="obraHistorial === o.clave ? 'text-slate-300' : 'text-slate-400'">{{ o.nombre }}</span>
@@ -1238,6 +1286,64 @@ onBeforeUnmount(() => {
         <div v-if="loadingDetalle" class="py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
           <Loader2 :size="16" class="animate-spin text-rose-500" />
           <span>Cargando registro guardado...</span>
+        </div>
+
+        <div v-else-if="!detalleGuardado && obraHistorialNovedad" class="space-y-3">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div class="flex items-start gap-2 min-w-0">
+              <span class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0">{{ obraHistorialNovedad.clave }}</span>
+              <div class="min-w-0">
+                <p class="text-xs sm:text-sm font-semibold text-slate-800 leading-snug">{{ obraHistorialNovedad.nombre }}</p>
+                <p class="text-[11px] text-slate-400 mt-0.5">
+                  Detectada por API Kontrol · {{ obraHistorialNovedad.total_tarjetas }} tarjeta(s) · {{ obraHistorialNovedad.total_registros }} registro(s)
+                </p>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition cursor-pointer"
+                @click="auditarObraDesdeHistorial(obraHistorialNovedad.clave)"
+              >
+                <RefreshCw :size="13" />
+                <span>Escanear y guardar</span>
+              </button>
+              <button
+                type="button"
+                :disabled="bloquearPeticionesAryve || generandoExplosion || limpiandoTodo"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-45 text-white text-xs font-semibold transition cursor-pointer"
+                @click="generarExplosionDesdeHistorial"
+              >
+                <Loader2 v-if="generandoExplosion" :size="13" class="animate-spin" />
+                <span>Generar explosión</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="rounded-xl border border-slate-200 overflow-hidden">
+            <div class="px-3 py-2 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+              Registros Kontrol de la API (aún sin escaneo guardado en Historial)
+            </div>
+            <div class="max-h-72 overflow-y-auto">
+              <table class="w-full border-collapse text-xs">
+                <thead>
+                  <tr class="bg-slate-100/80 text-[10px] font-bold uppercase text-slate-600 border-b border-slate-200">
+                    <th class="px-3 py-1.5 text-left">IdRegistroKontrol</th>
+                    <th class="px-3 py-1.5 text-left">IdTarjeta</th>
+                    <th class="px-3 py-1.5 text-left">IdObra</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 font-mono">
+                  <tr v-for="reg in obraHistorialNovedad.registros" :key="reg.IdRegistroKontrol" class="hover:bg-slate-50">
+                    <td class="px-3 py-1.5 font-semibold text-slate-800">{{ reg.IdRegistroKontrol }}</td>
+                    <td class="px-3 py-1.5 text-sky-700 font-semibold">{{ reg.IdTarjeta }}</td>
+                    <td class="px-3 py-1.5 text-slate-500">{{ reg.IdObra }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
 
         <div v-else-if="!detalleGuardado" class="py-12 text-center space-y-2">
