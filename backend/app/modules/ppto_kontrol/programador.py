@@ -8,6 +8,7 @@ import time
 from typing import Any
 
 from app.core.sqlite_store import get_sqlite_conn
+from app.modules.ppto_kontrol import kontrol_api
 from app.modules.ppto_kontrol.service import escanear_ppto_kontrol_sync
 
 _LOCK = threading.RLock()
@@ -18,7 +19,7 @@ _ACTIVE_RUN_THREAD: threading.Thread | None = None
 _CONFIG_ID = 1
 _DEFAULT_DIAS = [0, 1, 2, 3, 4]  # Lunes a Viernes (0=Lun .. 6=Dom)
 _DEFAULT_HORAS = ["09:00", "18:00"]
-PROGRAMADOR_PAUSADO = True  # Pausa de seguridad mientras TI revisa consultas a Aryve
+PROGRAMADOR_PAUSADO = False  # Reactivado con pre-filtrado incremental vía API Kontrol
 
 
 def _ahora_mx() -> datetime:
@@ -339,6 +340,17 @@ def _ejecutar_lote_worker(
 
     completadas = 0
     errores = 0
+    novedades_por_obra: dict[int, set[int]] | None = None
+    nuevo_ultimo_id = 0
+
+    if origen == "programado":
+        try:
+            ids_obj = {int(o["id_obra"]) for o in obras if o.get("id_obra") is not None} or None
+            nov = kontrol_api.obtener_novedades_incrementales(obras_objetivo_ids=ids_obj)
+            novedades_por_obra = {int(k): set(v) for k, v in (nov.get("por_obra") or {}).items()}
+            nuevo_ultimo_id = int(nov.get("nuevo_ultimo_id") or 0)
+        except Exception:
+            novedades_por_obra = None
 
     for idx, obra in enumerate(obras):
         if _STOP_EVENT.is_set():
@@ -346,6 +358,34 @@ def _ejecutar_lote_worker(
 
         clave = obra["clave"]
         id_obra = obra.get("id_obra")
+
+        if (
+            origen == "programado"
+            and novedades_por_obra is not None
+            and id_obra is not None
+            and int(id_obra) not in novedades_por_obra
+        ):
+            completadas += 1
+            with _LOCK:
+                estado_obras[clave] = {
+                    "estado": "completado",
+                    "progreso": 100,
+                    "mensaje": "Sin registros nuevos (0 llamadas a Aryve)",
+                    "negativos": 0,
+                    "tarjetas_anomalia": 0,
+                    "duracion_segundos": 0.0,
+                    "hora_fin": _ahora_mx().strftime("%H:%M"),
+                    "actualizado_en": _ahora_mx_iso(),
+                }
+                ejecucion["completadas"] = completadas
+                _guardar_estado_parcial(estado_obras=estado_obras, ejecucion=ejecucion)
+            continue
+
+        tarjetas_filtro = (
+            novedades_por_obra.get(int(id_obra))
+            if (origen == "programado" and novedades_por_obra is not None and id_obra is not None)
+            else None
+        )
 
         with _LOCK:
             estado_obras[clave] = {
@@ -381,6 +421,8 @@ def _ejecutar_lote_worker(
                 aryve_pass=aryve_pass,
                 forzar=True,
                 progress_cb=_on_progress,
+                modo_incremental=True,
+                tarjetas_filtro_ids=tarjetas_filtro,
             )
             resumen = res.get("resumen") or {}
             completadas += 1
@@ -415,6 +457,12 @@ def _ejecutar_lote_worker(
         # Pequeña pausa cortés entre obras si quedan más
         if idx < len(obras) - 1 and not _STOP_EVENT.is_set():
             time.sleep(1.0)
+
+    if origen == "programado" and nuevo_ultimo_id > 0 and errores == 0 and not _STOP_EVENT.is_set():
+        try:
+            kontrol_api.guardar_ultimo_id_kontrol(nuevo_ultimo_id)
+        except Exception:
+            pass
 
     with _LOCK:
         # Si se detuvo antes de terminar, marcar las pendientes como canceladas/en espera

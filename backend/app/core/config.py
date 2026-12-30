@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     ek9_pass: str = ""
     aryve_api_base: str = "http://34.51.46.13/API/suministro_nivel"
     aryve_api_token: str = ""
+    auto_read_token: str = ""
 
     # Llave Maestra / Auth HMAC
     dashboard_auth_secret: str = ""

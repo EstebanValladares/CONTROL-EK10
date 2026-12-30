@@ -43,11 +43,13 @@ type FiltroVista = 'anomalias' | 'fraccionadas' | 'todas'
 type TabVista = 'auditoria' | 'historial' | 'programar'
 
 const tabActiva = ref<TabVista>('auditoria')
-const bloquearPeticionesAryve = true
+const bloquearPeticionesAryve = false
 const progEstadoResumen = ref({ activo: false, enCurso: false, totalObras: 0 })
 const obras = ref<ObraKontrol[]>([])
 const loadingObras = ref(false)
 const claveInput = ref('KB2')
+const fechaDesde = ref('2026-12-24')
+const fechaHasta = ref('')
 const loadingScan = ref(false)
 const scanProgress = ref(0)
 const scanMessage = ref('')
@@ -857,7 +859,11 @@ async function ejecutarEscaneo(conservarBannerLimpieza = false) {
   }
 
   try {
-    const start = await iniciarEscaneoPptoKontrol(clave)
+    const start = await iniciarEscaneoPptoKontrol(clave, false, {
+      desde: fechaDesde.value || undefined,
+      hasta: fechaHasta.value || undefined,
+      incremental: true,
+    })
     if (seq !== activeScanSeq) return
     scanMessage.value = start.message || scanMessage.value
 
@@ -1687,10 +1693,30 @@ onBeforeUnmount(() => {
           </datalist>
         </div>
 
+        <div class="flex items-center gap-1.5 shrink-0">
+          <input
+            v-model="fechaDesde"
+            type="date"
+            min="2000-01-01"
+            max="2100-12-31"
+            title="Fecha inicio (hora México) para consultar registros Kontrol nuevos"
+            class="px-2.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-400 focus:bg-white transition"
+          />
+          <span class="text-xs text-slate-400">a</span>
+          <input
+            v-model="fechaHasta"
+            type="date"
+            min="2000-01-01"
+            max="2100-12-31"
+            title="Fecha fin opcional (vacío = hasta hoy)"
+            class="px-2.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-400 focus:bg-white transition"
+          />
+        </div>
+
         <button
           type="submit"
           :disabled="bloquearPeticionesAryve || loadingScan"
-          title="Envío de peticiones deshabilitado temporalmente mientras se optimiza la auditoría"
+          title="Audita en Aryve únicamente las tarjetas con registros Kontrol en el rango de fechas"
           class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold shadow-sm transition cursor-pointer shrink-0"
         >
           <Loader2 v-if="loadingScan" :size="16" class="animate-spin" />
@@ -1702,7 +1728,7 @@ onBeforeUnmount(() => {
           type="button"
           :disabled="bloquearPeticionesAryve || limpiandoTodo || loadingScan || !resultado || totalNegativosTipo1Resultado === 0"
           class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:hover:bg-emerald-600 text-white text-sm font-semibold shadow-sm transition cursor-pointer disabled:cursor-not-allowed shrink-0"
-          title="Solo depura insumos negativos de Tipo 1 (claves 1xxxxxx). Envío deshabilitado temporalmente."
+          title="Solo depura insumos negativos de Tipo 1 (claves 1xxxxxx)"
           @click="limpiarTodosLosNegativos"
         >
           <Loader2 v-if="limpiandoTodo" :size="16" class="animate-spin" />

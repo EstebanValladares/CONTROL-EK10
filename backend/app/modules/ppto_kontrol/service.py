@@ -15,6 +15,10 @@ from requests.adapters import HTTPAdapter
 import urllib3
 
 from app.core.aryve_client import get_aryve_credentials
+from app.modules.ppto_kontrol.kontrol_api import (
+    DEFAULT_FECHA_INICIO,
+    obtener_tarjetas_nuevas_obra,
+)
 from app.modules.ppto_kontrol.telemetria import (
     TELEMETRIA,
     CircuitoAbiertoError,
@@ -195,6 +199,7 @@ def _extraer_tarjetas_con_jerarquia(wbs_data: Any) -> list[dict[str, Any]]:
             cod_partida = ".".join(partes[:3]) if len(partes) >= 3 else ""
             tarjetas.append({
                 "id_wbs": int(node.get("ID") or node.get("Id")),
+                "id_tarjeta": int(node["IdTarjeta"]) if node.get("IdTarjeta") is not None else None,
                 "codigo": codigo,
                 "clave": str(node.get("Clave") or "").strip(),
                 "nombre": nombre,
@@ -460,8 +465,17 @@ def escanear_ppto_kontrol_sync(
     aryve_pass: str = "",
     forzar: bool = False,
     progress_cb: Callable[[int, int, str], None] | None = None,
+    desde: str | None = None,
+    hasta: str | None = None,
+    modo_incremental: bool = True,
+    tarjetas_filtro_ids: set[int] | None = None,
 ) -> dict[str, Any]:
-    """Escanea en vivo el Presupuesto Kontrol (BK) de una obra vigente con caché y semáforo."""
+    """Escanea Presupuesto Kontrol (BK) de una obra vigente.
+
+    Con `modo_incremental=True` (por defecto), consulta primero la API de solo lectura
+    `get_registros_kontrol_nuevos.php` para auditar en Aryve únicamente las tarjetas
+    que tuvieron registros Kontrol en el rango indicado.
+    """
     t0 = time.perf_counter()
     if progress_cb:
         progress_cb(0, 0, "Conectando con Aryve y resolviendo obra...")
@@ -469,9 +483,14 @@ def escanear_ppto_kontrol_sync(
     obra = _resolver_obra(session, clave_obra, id_obra, aryve_user, aryve_pass)
     obra_id = int(obra["id_obra"])
 
+    desde_norm = (desde or "").strip() or (DEFAULT_FECHA_INICIO if modo_incremental and not hasta else "")
+    hasta_norm = (hasta or "").strip()
+    filtro_key = tuple(sorted(tarjetas_filtro_ids)) if tarjetas_filtro_ids is not None else None
+    cache_key: Any = (obra_id, desde_norm, hasta_norm, modo_incremental, filtro_key)
+
     now = time.time()
     if not forzar:
-        cached = _SCAN_CACHE.get(obra_id)
+        cached = _SCAN_CACHE.get(cache_key)
         if cached and (now - cached[1]) < SCAN_CACHE_TTL_SECONDS:
             if progress_cb:
                 total_c = int(cached[0].get("resumen", {}).get("total_tarjetas_wbs") or 0)
@@ -482,12 +501,55 @@ def escanear_ppto_kontrol_sync(
         # Re-check cache in case another request just completed this same obra
         now = time.time()
         if not forzar:
-            cached = _SCAN_CACHE.get(obra_id)
+            cached = _SCAN_CACHE.get(cache_key)
             if cached and (now - cached[1]) < SCAN_CACHE_TTL_SECONDS:
                 if progress_cb:
                     total_c = int(cached[0].get("resumen", {}).get("total_tarjetas_wbs") or 0)
                     progress_cb(total_c, total_c, "Cargado desde caché.")
                 return {**cached[0], "desde_cache": True}
+
+        registros_api_count = 0
+        ids_tarjeta_objetivo: set[int] | None = set(tarjetas_filtro_ids) if tarjetas_filtro_ids is not None else None
+        if modo_incremental and ids_tarjeta_objetivo is None:
+            if progress_cb:
+                progress_cb(0, 0, f"Consultando registros Kontrol recientes de {obra['clave']}...")
+            api_res = obtener_tarjetas_nuevas_obra(
+                id_obra=obra_id,
+                desde=desde_norm or None,
+                hasta=hasta_norm or None,
+            )
+            registros_api_count = int(api_res.get("total_obra") or 0)
+            ids_tarjeta_objetivo = set(api_res.get("tarjetas_ids") or [])
+        elif ids_tarjeta_objetivo is not None:
+            registros_api_count = len(ids_tarjeta_objetivo)
+
+        if modo_incremental and ids_tarjeta_objetivo is not None and len(ids_tarjeta_objetivo) == 0:
+            if progress_cb:
+                progress_cb(0, 0, f"Sin registros Kontrol nuevos en {obra['clave']}.")
+            resultado_vacio = {
+                "ok": True,
+                "desde_cache": False,
+                "es_incremental": True,
+                "desde": desde_norm or None,
+                "hasta": hasta_norm or None,
+                "registros_api_count": 0,
+                "id_tabulador": None,
+                "obra": obra,
+                "fecha_escaneo": datetime.now(timezone.utc).isoformat(),
+                "duracion_segundos": round(time.perf_counter() - t0, 2),
+                "resumen": {
+                    "total_tarjetas_wbs": 0,
+                    "total_con_kontrol": 0,
+                    "total_fraccionadas": 0,
+                    "total_anomalias": 0,
+                    "total_suministros_negativos": 0,
+                    "total_suministros_negativos_tipo1": 0,
+                    "monto_negativo_total": 0.0,
+                },
+                "tarjetas": [],
+            }
+            _SCAN_CACHE[cache_key] = (resultado_vacio, time.time())
+            return resultado_vacio
 
         if progress_cb:
             progress_cb(0, 0, f"Descargando árbol WBS de {obra['clave']}...")
@@ -502,7 +564,11 @@ def escanear_ppto_kontrol_sync(
 
         wbs_json = r_wbs.json()
         id_tabulador = int((wbs_json.get("IdTabulador") if isinstance(wbs_json, dict) else None) or 1)
-        tarjetas = _extraer_tarjetas_con_jerarquia(wbs_json)
+        tarjetas_wbs = _extraer_tarjetas_con_jerarquia(wbs_json)
+        if modo_incremental and ids_tarjeta_objetivo is not None:
+            tarjetas = [t for t in tarjetas_wbs if t.get("id_tarjeta") in ids_tarjeta_objetivo]
+        else:
+            tarjetas = tarjetas_wbs
         total_tarjetas = len(tarjetas)
         if progress_cb:
             progress_cb(0, total_tarjetas, f"Analizando {total_tarjetas} tarjetas de {obra['clave']}...")
@@ -565,12 +631,17 @@ def escanear_ppto_kontrol_sync(
         resultado = {
             "ok": True,
             "desde_cache": False,
+            "es_incremental": modo_incremental,
+            "desde": desde_norm or None,
+            "hasta": hasta_norm or None,
+            "registros_api_count": registros_api_count,
             "id_tabulador": id_tabulador,
             "obra": obra,
             "fecha_escaneo": datetime.now(timezone.utc).isoformat(),
             "duracion_segundos": round(time.perf_counter() - t0, 2),
             "resumen": {
-                "total_tarjetas_wbs": len(tarjetas),
+                "total_tarjetas_wbs": len(tarjetas_wbs),
+                "total_tarjetas_auditadas": len(tarjetas),
                 "total_con_kontrol": len(evaluadas),
                 "total_fraccionadas": total_fraccionadas,
                 "total_anomalias": total_anomalias,
@@ -580,11 +651,12 @@ def escanear_ppto_kontrol_sync(
             },
             "tarjetas": evaluadas,
         }
-        _SCAN_CACHE[obra_id] = (resultado, time.time())
+        _SCAN_CACHE[cache_key] = (resultado, time.time())
 
     # Historial en Firestore (fuera del lock; best-effort, no rompe el escaneo)
-    from app.modules.ppto_kontrol.historial import registrar_escaneo
-    registrar_escaneo(resultado)
+    if evaluadas or not modo_incremental:
+        from app.modules.ppto_kontrol.historial import registrar_escaneo
+        registrar_escaneo(resultado)
     return resultado
 
 

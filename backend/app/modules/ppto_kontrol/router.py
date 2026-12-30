@@ -14,7 +14,7 @@ from app.modules.login.service import (
     extract_uid_from_request,
     get_user_aryve_credentials,
 )
-from app.modules.ppto_kontrol import historial, programador
+from app.modules.ppto_kontrol import historial, kontrol_api, programador
 from app.modules.ppto_kontrol.service import (
     escanear_ppto_kontrol_sync,
     generar_explosion_obra_sync,
@@ -26,8 +26,8 @@ from app.modules.ppto_kontrol.telemetria import TELEMETRIA
 
 router = APIRouter(prefix="/ppto-kontrol", tags=["ppto-kontrol"])
 
-# Pausa de seguridad: bloquea llamadas activas de escaneo/limpieza hacia Aryve (solo Historial local/Firestore)
-PPTO_KONTROL_PAUSADO = True
+# Modo incremental activo con API get_registros_kontrol_nuevos.php
+PPTO_KONTROL_PAUSADO = False
 _MSG_PAUSA = "Auditoría en vivo pausada temporalmente para proteger la red de Aryve."
 
 
@@ -115,11 +115,30 @@ async def get_obras_ppto_kontrol(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@router.get("/novedades")
+async def get_novedades_ppto_kontrol(
+    desde: str | None = Query(default=None),
+    hasta: str | None = Query(default=None),
+) -> dict[str, Any]:
+    """Consulta la API de solo lectura sin tocar Aryve para ver registros Kontrol recientes."""
+    try:
+        return await asyncio.to_thread(
+            kontrol_api.consultar_registros_kontrol,
+            desde=desde or kontrol_api.DEFAULT_FECHA_INICIO,
+            hasta=hasta,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @router.post("/escanear/iniciar", status_code=status.HTTP_202_ACCEPTED)
 async def post_iniciar_escaneo_ppto_kontrol(
     clave_obra: str = Query(default=""),
     id_obra: int | None = Query(default=None),
     forzar: bool = Query(default=False),
+    desde: str | None = Query(default=None),
+    hasta: str | None = Query(default=None),
+    incremental: bool = Query(default=True),
     authorization: str | None = Header(default=None),
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ) -> dict[str, Any]:
@@ -161,6 +180,9 @@ async def post_iniciar_escaneo_ppto_kontrol(
                 aryve_pass=p,
                 forzar=forzar,
                 progress_cb=_on_progress,
+                desde=desde,
+                hasta=hasta,
+                modo_incremental=incremental,
             )
             _update_job(
                 job_id,
@@ -223,6 +245,9 @@ async def get_escanear_ppto_kontrol(
     clave_obra: str = Query(default=""),
     id_obra: int | None = Query(default=None),
     forzar: bool = Query(default=False),
+    desde: str | None = Query(default=None),
+    hasta: str | None = Query(default=None),
+    incremental: bool = Query(default=True),
     authorization: str | None = Header(default=None),
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ) -> dict[str, Any]:
@@ -238,6 +263,9 @@ async def get_escanear_ppto_kontrol(
             aryve_user=u,
             aryve_pass=p,
             forzar=forzar,
+            desde=desde,
+            hasta=hasta,
+            modo_incremental=incremental,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

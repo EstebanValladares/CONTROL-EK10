@@ -59,12 +59,17 @@ export interface TarjetaKontrol {
 
 export interface EscanearPptoKontrolResponse {
   ok: boolean
+  es_incremental?: boolean
+  desde?: string | null
+  hasta?: string | null
+  registros_api_count?: number
   id_tabulador?: number | null
   obra: ObraKontrol
   fecha_escaneo: string
   duracion_segundos: number
   resumen: {
     total_tarjetas_wbs: number
+    total_tarjetas_auditadas?: number
     total_con_kontrol: number
     total_fraccionadas: number
     total_anomalias: number
@@ -107,11 +112,15 @@ export interface EscanearJobStatus {
 export async function iniciarEscaneoPptoKontrol(
   claveObra: string,
   forzar = false,
+  opts?: { desde?: string; hasta?: string; incremental?: boolean },
 ): Promise<{ job_id: string; status: string; progress: number; message: string }> {
   const qs = new URLSearchParams({
     clave_obra: claveObra.trim(),
     forzar: forzar ? 'true' : 'false',
+    incremental: opts?.incremental === false ? 'false' : 'true',
   })
+  if (opts?.desde) qs.set('desde', opts.desde)
+  if (opts?.hasta) qs.set('hasta', opts.hasta)
   const res = await fetch(`${API_BASE}/ppto-kontrol/escanear/iniciar?${qs.toString()}`, {
     method: 'POST',
     headers: authHeaders(),
