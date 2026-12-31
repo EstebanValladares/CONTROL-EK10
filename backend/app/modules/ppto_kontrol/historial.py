@@ -75,7 +75,11 @@ def registrar_escaneo(resultado: dict[str, Any]) -> dict[str, Any] | None:
 
         tarjetas = resultado.get("tarjetas") or []
         res = resultado.get("resumen") or {}
-        keys_nuevas = _claves_negativos(tarjetas)
+        es_incremental = bool(resultado.get("es_incremental"))
+        fecha = _hoy_local()
+
+        detalle_nuevo = _detalle_negativos(tarjetas)
+        wbs_escaneados = {t.get("id_wbs") for t in tarjetas if t.get("id_wbs") is not None}
 
         ref = db.collection(COLECCION).document(clave)
         previo = ref.get()
@@ -88,11 +92,26 @@ def registrar_escaneo(resultado: dict[str, Any]) -> dict[str, Any] | None:
             prev_detalle = prev_data.get("detalle") or []
             prev_corregidos = prev_data.get("corregidos") or []
 
-        nuevos = len(keys_nuevas - keys_previas) if previo.exists else 0
-        resueltos = len(keys_previas - keys_nuevas) if previo.exists else 0
-        fecha = _hoy_local()
+        if es_incremental and prev_detalle:
+            # Conservar tarjetas previas que no se re-escanearon en este lote incremental
+            detalle_map: dict[Any, dict[str, Any]] = {
+                td.get("id_wbs"): td
+                for td in prev_detalle
+                if td.get("id_wbs") not in wbs_escaneados
+            }
+            for td in detalle_nuevo:
+                detalle_map[td.get("id_wbs")] = td
+            detalle_actual = list(detalle_map.values())[:MAX_TARJETAS_DETALLE]
+        else:
+            detalle_actual = detalle_nuevo
 
-        detalle_actual = _detalle_negativos(tarjetas)
+        keys_nuevas: set[str] = set()
+        for td in detalle_actual:
+            for n in td.get("negativos") or []:
+                keys_nuevas.add(f"{td.get('id_wbs')}|{n.get('id_asignacion')}|{n.get('id')}|{n.get('clave')}")
+
+        nuevos = len(keys_nuevas - keys_previas) if previo.exists else len(keys_nuevas)
+        resueltos = len(keys_previas - keys_nuevas) if previo.exists else 0
         # Conjunto actual de (id_wbs, clave) para detectar insumos que antes estaban en negativo y ya no
         actuales_par: set[tuple[Any, str]] = set()
         for td in detalle_actual:

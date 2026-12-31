@@ -175,7 +175,7 @@ const detalleGuardado = ref<DetalleGuardado | null>(null)
 const loadingDetalle = ref(false)
 const filtroDetalle = ref('')
 const filtroTipoHistorial = ref<'todos' | number>(1)
-const tabDetalleHistorial = ref<'negativos' | 'corregidos'>('negativos')
+const tabDetalleHistorial = ref<'tarjetas' | 'negativos' | 'corregidos'>('negativos')
 
 function esInsumoTipo1(clave?: string | null, esTipo1?: boolean): boolean {
   if (typeof esTipo1 === 'boolean') return esTipo1
@@ -1223,10 +1223,10 @@ onBeforeUnmount(() => {
     <!-- ═══════════════ VISTA HISTORIAL ═══════════════ -->
     <div
       v-if="tabActiva === 'historial'"
-      class="mx-auto max-w-[96rem] w-full grid grid-cols-1 gap-4 lg:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)_27rem] items-start"
+      class="mx-auto max-w-[96rem] w-full grid grid-cols-1 gap-4 lg:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)_27rem] xl:h-[calc(100vh-8.5rem)] xl:min-h-[560px] items-stretch"
     >
       <!-- 1. Cartera de obras (izquierda en escritorio, buscador flotante arriba en móvil) -->
-      <aside class="order-1 w-full min-w-0 rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3 space-y-2.5 lg:sticky lg:top-16 lg:max-h-[calc(100vh-5.5rem)] flex flex-col">
+      <aside class="order-1 w-full min-w-0 rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3 space-y-2.5 lg:max-h-[calc(100vh-8.5rem)] xl:max-h-none xl:h-full overflow-hidden flex flex-col">
         <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 px-0.5 lg:block">
           <div class="flex items-baseline gap-2 lg:block">
             <p class="text-[11px] font-medium text-slate-500 uppercase tracking-wide">Cartera</p>
@@ -1320,8 +1320,8 @@ onBeforeUnmount(() => {
         </ul>
       </aside>
 
-      <!-- 2. Negativas guardadas (centro en escritorio, al final en móvil) -->
-      <section class="order-3 xl:order-2 w-full h-full rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3.5 sm:p-4 flex flex-col gap-3 min-w-0 overflow-hidden">
+      <!-- 2. Historial de la obra (centro en escritorio, al final en móvil; solo consulta, sin herramientas de Auditoría) -->
+      <section class="order-3 xl:order-2 w-full xl:h-full rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3.5 sm:p-4 flex flex-col gap-3 min-w-0 overflow-hidden">
         <div v-if="loadingDetalle" class="py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
           <Loader2 :size="16" class="animate-spin text-rose-500" />
           <span>Cargando registro guardado...</span>
@@ -1335,7 +1335,7 @@ onBeforeUnmount(() => {
               <div class="min-w-0">
                 <p class="text-xs sm:text-sm font-semibold text-slate-800 leading-snug">{{ obraHistorialNovedad.nombre }}</p>
                 <p class="text-[11px] text-slate-400 mt-0.5">
-                  Detectada por API Kontrol · IdObra {{ obraHistorialNovedad.id_obra }} · Aún sin escaneo guardado
+                  Detectada por API Kontrol · IdObra {{ obraHistorialNovedad.id_obra }} · Aún sin escaneo en Auditoría
                 </p>
               </div>
             </div>
@@ -1356,42 +1356,17 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
-            <div class="relative flex-1">
-              <Search :size="13" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-              <input
-                v-model="filtroDetalle"
-                type="text"
-                placeholder="Filtrar IdRegistroKontrol o IdTarjeta..."
-                class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 focus:bg-white"
-              />
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
-              <button
-                type="button"
-                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold shadow-xs transition cursor-pointer"
-                @click="auditarObraDesdeHistorial(obraHistorialNovedad.clave)"
-              >
-                <RefreshCw :size="12" />
-                <span>Escanear y guardar</span>
-              </button>
-
-              <button
-                type="button"
-                :disabled="bloquearPeticionesAryve || generandoExplosion || limpiandoTodo"
-                title="Ejecuta GenerarExplosionKontrol en Aryve para esta obra"
-                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 disabled:opacity-45 disabled:cursor-not-allowed text-rose-700 text-[11px] font-semibold shadow-xs transition cursor-pointer"
-                @click="generarExplosionDesdeHistorial()"
-              >
-                <Loader2 v-if="generandoExplosion" :size="12" class="animate-spin" />
-                <GitBranch v-else :size="12" />
-                <span>{{ generandoExplosion ? 'Generando explosión...' : 'Generar explosión' }}</span>
-              </button>
-            </div>
+          <div class="relative shrink-0">
+            <Search :size="13" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <input
+              v-model="filtroDetalle"
+              type="text"
+              placeholder="Filtrar IdRegistroKontrol o IdTarjeta..."
+              class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 focus:bg-white"
+            />
           </div>
 
-          <div class="flex-1 min-h-[260px] max-h-[460px] rounded-xl border border-slate-200 overflow-y-auto">
+          <div class="flex-1 min-h-[240px] rounded-xl border border-slate-200 overflow-y-auto">
             <table class="w-full border-collapse text-xs">
               <thead class="sticky top-0 z-10 bg-slate-100 text-[10px] font-bold uppercase text-slate-600 border-b border-slate-200">
                 <tr>
@@ -1417,14 +1392,14 @@ onBeforeUnmount(() => {
           </div>
         </template>
 
-        <div v-else-if="!detalleGuardado" class="py-12 text-center space-y-2">
+        <div v-else-if="!detalleGuardado" class="flex-1 flex flex-col items-center justify-center py-12 text-center space-y-2">
           <History :size="26" class="mx-auto text-slate-300" />
           <p class="text-sm font-semibold text-slate-700">Selecciona una obra de la lista</p>
-          <p class="text-xs text-slate-400">Verás sus negativos guardados y su evolución diaria.</p>
+          <p class="text-xs text-slate-400">Verás su historial diario de tarjetas, negativos, corregidos y evolución semanal.</p>
         </div>
 
         <template v-else>
-          <div class="flex flex-wrap items-start justify-between gap-2">
+          <div class="flex flex-wrap items-start justify-between gap-2 shrink-0">
             <div class="flex items-start gap-2 min-w-0">
               <span class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0">{{ detalleGuardado.clave }}</span>
               <span
@@ -1434,16 +1409,21 @@ onBeforeUnmount(() => {
               >API</span>
               <div class="min-w-0">
                 <p class="text-xs sm:text-sm font-semibold text-slate-800 leading-snug">{{ detalleGuardado.nombre }}</p>
-                <p class="text-[11px] text-slate-400 mt-0.5">Guardado: {{ fmtFecha(detalleGuardado.fecha_escaneo) }}</p>
+                <p class="text-[11px] text-slate-400 mt-0.5">Último registro: {{ fmtFecha(detalleGuardado.fecha_escaneo) }}</p>
               </div>
             </div>
           </div>
 
-          <div class="grid grid-cols-3 gap-2 text-center">
-            <div class="rounded-xl bg-amber-50/70 border border-amber-100 p-2.5">
-              <p class="text-lg font-bold text-amber-600 tabular-nums">{{ detalleGuardado.total_fraccionadas }}</p>
-              <p class="text-[10px] font-medium text-slate-500 uppercase">Fraccionadas</p>
-            </div>
+          <div class="grid grid-cols-3 gap-2 text-center shrink-0">
+            <button
+              type="button"
+              class="rounded-xl p-2.5 transition cursor-pointer border"
+              :class="tabDetalleHistorial === 'tarjetas' ? 'bg-amber-50 border-amber-300 ring-2 ring-amber-200/70' : 'bg-amber-50/70 border-amber-100 hover:bg-amber-50'"
+              @click="tabDetalleHistorial = 'tarjetas'"
+            >
+              <p class="text-lg font-bold text-amber-600 tabular-nums">{{ detalleGuardado.detalle.length }}</p>
+              <p class="text-[10px] font-semibold text-amber-700/80 uppercase">Tarjetas</p>
+            </button>
             <button
               type="button"
               class="rounded-xl p-2.5 transition cursor-pointer border"
@@ -1464,10 +1444,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <div
-            v-if="(tabDetalleHistorial === 'negativos' && detalleGuardado.detalle.length > 0) || (tabDetalleHistorial === 'corregidos' && (detalleGuardado.corregidos?.length ?? 0) > 0)"
-            class="flex flex-col sm:flex-row sm:items-center gap-2"
-          >
+          <div class="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
             <div class="relative flex-1">
               <Search :size="13" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
               <input
@@ -1478,62 +1455,78 @@ onBeforeUnmount(() => {
               />
             </div>
 
-            <div
+            <select
               v-if="tabDetalleHistorial === 'negativos'"
-              class="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto"
+              v-model="filtroTipoHistorial"
+              aria-label="Filtrar por tipo de insumo"
+              class="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-[11px] font-semibold focus:outline-none focus:ring-2 focus:ring-slate-300 focus:bg-white cursor-pointer shrink-0"
             >
-              <select
-                v-model="filtroTipoHistorial"
-                aria-label="Filtrar por tipo de insumo"
-                class="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-[11px] font-semibold focus:outline-none focus:ring-2 focus:ring-slate-300 focus:bg-white cursor-pointer"
+              <option
+                v-for="tp in conteoHistorialTipos.tipos"
+                :key="tp.tipo"
+                :value="tp.tipo"
               >
-                <option
-                  v-for="tp in conteoHistorialTipos.tipos"
-                  :key="tp.tipo"
-                  :value="tp.tipo"
-                >
-                  Tipo {{ tp.tipo }} ({{ tp.count }})
-                </option>
-                <option value="todos">
-                  Todos ({{ conteoHistorialTipos.todos }})
-                </option>
-              </select>
+                Tipo {{ tp.tipo }} ({{ tp.count }})
+              </option>
+              <option value="todos">
+                Todos ({{ conteoHistorialTipos.todos }})
+              </option>
+            </select>
+          </div>
 
-              <button
-                v-if="conteoHistorialTipos.tipo1 > 0"
-                type="button"
-                :disabled="bloquearPeticionesAryve || limpiandoTodo || generandoExplosion"
-                title="Depura directamente los negativos Tipo 1 de esta obra sin re-escanear. Bloqueado temporalmente."
-                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-[11px] font-semibold shadow-xs transition cursor-pointer"
-                @click="limpiarTipo1DesdeHistorial()"
-              >
-                <Loader2 v-if="limpiandoTodo" :size="12" class="animate-spin" />
-                <Sparkles v-else :size="12" />
-                <span>Limpiar Tipo 1 ({{ conteoHistorialTipos.tipo1 }})</span>
-              </button>
+          <div v-if="tabDetalleHistorial === 'tarjetas'" class="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
+            <!-- Registro por día de escaneos nuevos -->
+            <div v-if="serieInvertida.length > 0" class="rounded-xl border border-slate-200 overflow-hidden">
+              <div class="px-3 py-1.5 bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Bitácora por día (nuevas, negativos y corregidas)
+              </div>
+              <table class="w-full border-collapse text-xs">
+                <thead>
+                  <tr class="bg-slate-100/70 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
+                    <th class="px-3 py-1.5 text-left">Fecha</th>
+                    <th class="px-3 py-1.5 text-right">Nuevas</th>
+                    <th class="px-3 py-1.5 text-right">Con neg.</th>
+                    <th class="px-3 py-1.5 text-right">Corregidos</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 tabular-nums">
+                  <tr v-for="dia in serieInvertida" :key="dia.fecha" class="hover:bg-slate-50">
+                    <td class="px-3 py-1.5 font-medium text-slate-700">{{ dia.fecha }}</td>
+                    <td class="px-3 py-1.5 text-right font-semibold text-sky-700">{{ dia.nuevos ? `+${dia.nuevos}` : '0' }}</td>
+                    <td class="px-3 py-1.5 text-right font-semibold" :class="dia.total_suministros_negativos > 0 ? 'text-rose-600' : 'text-slate-500'">{{ dia.total_suministros_negativos }}</td>
+                    <td class="px-3 py-1.5 text-right font-semibold text-emerald-600">{{ dia.resueltos || dia.total_corregidos || 0 }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
 
-              <button
-                type="button"
-                :disabled="bloquearPeticionesAryve || generandoExplosion || limpiandoTodo"
-                title="Ejecuta GenerarExplosionKontrol en Aryve para esta obra. Bloqueado temporalmente."
-                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 disabled:opacity-45 disabled:cursor-not-allowed text-rose-700 text-[11px] font-semibold shadow-xs transition cursor-pointer"
-                @click="generarExplosionDesdeHistorial()"
+            <div v-if="detalleGuardado.detalle.length === 0" class="text-xs text-slate-400 text-center py-6">
+              Sin tarjetas con negativos registradas.
+            </div>
+            <div v-else class="divide-y divide-slate-100">
+              <div
+                v-for="t in detalleGuardado.detalle.filter(x => !filtroDetalle.trim() || x.codigo.toLowerCase().includes(filtroDetalle.trim().toLowerCase()) || x.nombre.toLowerCase().includes(filtroDetalle.trim().toLowerCase()))"
+                :key="t.id_wbs"
+                class="py-2.5 flex items-center justify-between gap-2"
               >
-                <Loader2 v-if="generandoExplosion" :size="12" class="animate-spin" />
-                <GitBranch v-else :size="12" />
-                <span>{{ generandoExplosion ? 'Generando explosión...' : 'Generar explosión' }}</span>
-              </button>
+                <p class="text-xs font-semibold text-slate-800 leading-snug min-w-0">
+                  <span class="font-mono font-bold text-sky-700 mr-1.5">{{ t.codigo }}</span>{{ t.nombre }}
+                </p>
+                <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 text-[10px] font-bold tabular-nums shrink-0">
+                  {{ t.negativos.length }} neg.
+                </span>
+              </div>
             </div>
           </div>
 
-          <template v-if="tabDetalleHistorial === 'corregidos'">
-            <p v-if="!(detalleGuardado.corregidos?.length)" class="text-xs text-slate-400 text-center py-8">
+          <template v-else-if="tabDetalleHistorial === 'corregidos'">
+            <p v-if="!(detalleGuardado.corregidos?.length)" class="flex-1 flex items-center justify-center text-xs text-slate-400 text-center py-8">
               Aún no hay insumos corregidos registrados para esta obra.
             </p>
-            <p v-else-if="corregidosAgrupados.length === 0" class="text-xs text-slate-400 text-center py-6">
+            <p v-else-if="corregidosAgrupados.length === 0" class="flex-1 flex items-center justify-center text-xs text-slate-400 text-center py-6">
               Sin coincidencias para "{{ filtroDetalle }}".
             </p>
-            <div v-else class="divide-y divide-slate-100 max-h-[34rem] overflow-y-auto pr-1">
+            <div v-else class="flex-1 min-h-0 divide-y divide-slate-100 overflow-y-auto pr-1">
               <div
                 v-for="g in corregidosAgrupados"
                 :key="g.id_wbs"
@@ -1566,79 +1559,65 @@ onBeforeUnmount(() => {
           </template>
 
           <template v-else>
-
-          <p v-if="detalleGuardado.detalle.length === 0" class="text-sm text-emerald-600 font-semibold text-center py-8">
-            Sin insumos negativos en el último escaneo.
-          </p>
-          <p v-else-if="detalleFiltrado.length === 0" class="text-xs text-slate-400 text-center py-6">
-            {{
-              filtroDetalle
-                ? `Sin coincidencias para "${filtroDetalle}".`
-                : filtroTipoHistorial === 'todos'
-                  ? 'Sin insumos negativos en esta obra.'
-                  : `Sin tarjetas con insumos negativos de Tipo ${filtroTipoHistorial} en esta obra.`
-            }}
-          </p>
-          <div v-else class="divide-y divide-slate-100 max-h-[34rem] overflow-y-auto pr-1">
-            <div
-              v-for="t in detalleFiltrado"
-              :key="t.id_wbs"
-              class="py-3 first:pt-1 last:pb-1 space-y-1.5"
-            >
-              <div class="flex items-start justify-between gap-3">
-                <p class="text-xs font-semibold text-slate-800 leading-snug min-w-0">
-                  <span class="font-mono font-bold text-sky-700 mr-1.5">{{ t.codigo }}</span>{{ t.nombre }}
-                </p>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <button
-                    v-if="t.negativos.some((n) => esInsumoTipo1(n.clave))"
-                    type="button"
-                    :disabled="bloquearPeticionesAryve || limpiandoTodo"
-                    title="Limpiar Tipo 1 de esta tarjeta sin re-escanear. Bloqueado temporalmente."
-                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 disabled:opacity-45 disabled:cursor-not-allowed text-emerald-700 border border-emerald-200 text-[10px] font-bold transition cursor-pointer"
-                    @click="limpiarTipo1DesdeHistorial(t)"
-                  >
-                    <Sparkles :size="10" />
-                    <span>Limpiar</span>
-                  </button>
-                  <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 text-[10px] font-bold tabular-nums leading-none">
+            <p v-if="detalleGuardado.detalle.length === 0" class="flex-1 flex items-center justify-center text-sm text-emerald-600 font-semibold text-center py-8">
+              Sin insumos negativos en el último escaneo.
+            </p>
+            <p v-else-if="detalleFiltrado.length === 0" class="flex-1 flex items-center justify-center text-xs text-slate-400 text-center py-6">
+              {{
+                filtroDetalle
+                  ? `Sin coincidencias para "${filtroDetalle}".`
+                  : filtroTipoHistorial === 'todos'
+                    ? 'Sin insumos negativos en esta obra.'
+                    : `Sin tarjetas con insumos negativos de Tipo ${filtroTipoHistorial} en esta obra.`
+              }}
+            </p>
+            <div v-else class="flex-1 min-h-0 divide-y divide-slate-100 overflow-y-auto pr-1">
+              <div
+                v-for="t in detalleFiltrado"
+                :key="t.id_wbs"
+                class="py-3 first:pt-1 last:pb-1 space-y-1.5"
+              >
+                <div class="flex items-start justify-between gap-3">
+                  <p class="text-xs font-semibold text-slate-800 leading-snug min-w-0">
+                    <span class="font-mono font-bold text-sky-700 mr-1.5">{{ t.codigo }}</span>{{ t.nombre }}
+                  </p>
+                  <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 text-[10px] font-bold tabular-nums leading-none shrink-0">
                     {{ t.negativos.length }}
                   </span>
                 </div>
-              </div>
 
-              <div class="ml-1 pl-3 border-l-2 border-slate-200/80 space-y-0.5">
-                <div
-                  v-for="(n, i) in t.negativos"
-                  :key="i"
-                  class="flex items-baseline gap-2 py-0.5 px-1.5 -mx-1.5 rounded-md hover:bg-slate-50 transition-colors"
-                >
-                  <span class="font-mono text-[11px] font-medium text-cyan-700/90 tabular-nums shrink-0 w-[4.75rem]">
-                    {{ n.clave || '—' }}
-                  </span>
-                  <span class="text-[11px] text-slate-600 leading-snug min-w-0 flex-1">
-                    {{ n.nombre || 'Sin nombre' }}
-                  </span>
-                  <span
-                    class="px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0"
-                    :class="
-                      esInsumoTipo1(n.clave)
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
-                        : 'bg-slate-100 text-slate-500'
-                    "
+                <div class="ml-1 pl-3 border-l-2 border-slate-200/80 space-y-0.5">
+                  <div
+                    v-for="(n, i) in t.negativos"
+                    :key="i"
+                    class="flex items-baseline gap-2 py-0.5 px-1.5 -mx-1.5 rounded-md hover:bg-slate-50 transition-colors"
                   >
-                    {{ esInsumoTipo1(n.clave) ? 'Tipo 1' : `Tipo ${tipoInsumoDigito(n.clave) || '?'}` }}
-                  </span>
+                    <span class="font-mono text-[11px] font-medium text-cyan-700/90 tabular-nums shrink-0 w-[4.75rem]">
+                      {{ n.clave || '—' }}
+                    </span>
+                    <span class="text-[11px] text-slate-600 leading-snug min-w-0 flex-1">
+                      {{ n.nombre || 'Sin nombre' }}
+                    </span>
+                    <span
+                      class="px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0"
+                      :class="
+                        esInsumoTipo1(n.clave)
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                          : 'bg-slate-100 text-slate-500'
+                      "
+                    >
+                      {{ esInsumoTipo1(n.clave) ? 'Tipo 1' : `Tipo ${tipoInsumoDigito(n.clave) || '?'}` }}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
           </template>
         </template>
       </section>
 
       <!-- 3. Gráfica y tabla diaria (derecha y fija en escritorio, segunda en móvil) -->
-      <section class="order-2 xl:order-3 w-full rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3.5 sm:p-4 space-y-3 min-w-0 overflow-hidden lg:col-span-2 xl:col-span-1 xl:sticky xl:top-16">
+      <section class="order-2 xl:order-3 w-full xl:h-full rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3.5 sm:p-4 space-y-3 min-w-0 overflow-y-auto lg:col-span-2 xl:col-span-1">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <p class="text-xs font-bold text-slate-800">
