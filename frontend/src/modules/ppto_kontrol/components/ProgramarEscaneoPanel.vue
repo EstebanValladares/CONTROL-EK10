@@ -514,9 +514,9 @@ onBeforeUnmount(() => {
         <div class="px-4 py-3.5 border-b border-slate-100 space-y-2.5">
           <div class="flex items-center justify-between gap-2">
             <div>
-              <h3 class="text-sm font-bold text-slate-900">Catálogo de obras</h3>
+              <h3 class="text-sm font-bold text-slate-900">Obras detectadas (API)</h3>
               <p class="text-[11px] text-slate-400">
-                {{ props.obrasCatalogo.length }} obras disponibles · {{ obrasSeleccionadas.length }} marcadas
+                {{ props.obrasCatalogo.length }} con movimiento · {{ obrasSeleccionadas.length }} marcadas
               </p>
             </div>
             <button

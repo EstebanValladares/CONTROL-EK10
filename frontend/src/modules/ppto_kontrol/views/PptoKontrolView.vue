@@ -1072,6 +1072,14 @@ const apiClavesSet = computed(() => {
   return s
 })
 
+const obrasApiProgramar = computed<ObraKontrol[]>(() =>
+  novedadesAgrupadasPorObra.value.map((n) => ({
+    id_obra: n.id_obra,
+    clave: n.clave,
+    nombre: n.nombre,
+  })),
+)
+
 function seleccionarObraEnAuditoria(o: CarteraItem) {
   obraAuditoriaClave.value = o.clave
   claveInput.value = o.clave
@@ -1211,8 +1219,8 @@ onBeforeUnmount(() => {
     <!-- ═══════════════ VISTA PROGRAMAR ═══════════════ -->
     <ProgramarEscaneoPanel
       v-if="tabActiva === 'programar'"
-      :obras-catalogo="obras"
-      :loading-obras="loadingObras"
+      :obras-catalogo="obrasApiProgramar"
+      :loading-obras="loadingNovedades || loadingObras"
       @ver-historial="abrirHistorialDesdeProgramar"
       @ejecucion-completada="cargarCartera"
       @estado-actualizado="(info) => (progEstadoResumen = info)"
