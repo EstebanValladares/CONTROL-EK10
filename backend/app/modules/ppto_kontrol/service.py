@@ -254,6 +254,7 @@ def _evaluar_tarjeta(
     session: requests.Session,
     tarjeta: dict[str, Any],
     id_tabulador: int,
+    registros_filtro_ids: set[int] | None = None,
 ) -> dict[str, Any] | None:
     id_wbs = tarjeta["id_wbs"]
     ref_tarjeta = str(tarjeta.get("codigo") or id_wbs)
@@ -308,6 +309,10 @@ def _evaluar_tarjeta(
         return None
     if not rows:
         return None
+    if registros_filtro_ids is not None and not any(
+        row.get("ID") is not None and int(row["ID"]) in registros_filtro_ids for row in rows
+    ):
+        return None
 
     fraccionada = len(rows) > 1
     filas_detalle: list[dict[str, Any]] = []
@@ -330,7 +335,9 @@ def _evaluar_tarjeta(
         suministros_negativos: list[dict[str, Any]] = []
         total_suministros_fila = 0
 
-        if id_asignacion is not None:
+        if id_asignacion is not None and (
+            registros_filtro_ids is None or int(id_asignacion) in registros_filtro_ids
+        ):
             TELEMETRIA.esperar_permiso_peticion()
             sum_param = _encode_param({
                 "param0": id_asignacion,
@@ -510,6 +517,7 @@ def escanear_ppto_kontrol_sync(
 
         registros_api_count = 0
         ids_tarjeta_objetivo: set[int] | None = set(tarjetas_filtro_ids) if tarjetas_filtro_ids is not None else None
+        ids_registro_objetivo: set[int] | None = None
         if modo_incremental and ids_tarjeta_objetivo is None:
             if progress_cb:
                 progress_cb(0, 0, f"Consultando registros Kontrol recientes de {obra['clave']}...")
@@ -520,6 +528,11 @@ def escanear_ppto_kontrol_sync(
             )
             registros_api_count = int(api_res.get("total_obra") or 0)
             ids_tarjeta_objetivo = set(api_res.get("tarjetas_ids") or [])
+            ids_registro_objetivo = {
+                int(r["IdRegistroKontrol"])
+                for r in (api_res.get("registros") or [])
+                if r.get("IdRegistroKontrol") is not None
+            }
         elif ids_tarjeta_objetivo is not None:
             registros_api_count = len(ids_tarjeta_objetivo)
 
@@ -589,7 +602,15 @@ def escanear_ppto_kontrol_sync(
                     for t in lote_tarjetas:
                         TELEMETRIA.esperar_permiso_peticion()
                         TELEMETRIA.enter_hilo()
-                        futs.append(pool.submit(_evaluar_tarjeta, session, t, id_tabulador))
+                        futs.append(
+                            pool.submit(
+                                _evaluar_tarjeta,
+                                session,
+                                t,
+                                id_tabulador,
+                                ids_registro_objetivo,
+                            )
+                        )
 
                     for fut in as_completed(futs):
                         try:
