@@ -1319,7 +1319,7 @@ onBeforeUnmount(() => {
       </aside>
 
       <!-- 2. Historial de la obra (centro en escritorio, al final en móvil; solo consulta, sin herramientas de Auditoría) -->
-      <section class="order-3 xl:order-2 w-full xl:h-full rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3.5 sm:p-4 flex flex-col gap-3 min-w-0 overflow-hidden">
+      <section class="order-3 xl:order-2 w-full max-h-[72vh] xl:max-h-none xl:h-full rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3.5 sm:p-4 flex flex-col gap-3 min-w-0 overflow-hidden">
         <div v-if="loadingDetalle" class="py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
           <Loader2 :size="16" class="animate-spin text-rose-500" />
           <span>Cargando registro guardado...</span>
@@ -2152,7 +2152,7 @@ onBeforeUnmount(() => {
       </aside>
 
       <!-- Recuadro derecho: Información de tarjetas estilo KB5 / Reporte de Insumos -->
-      <div ref="auditoriaDetalleRef" class="lg:col-span-8 xl:col-span-9 flex flex-col min-h-[360px] lg:h-full rounded-2xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
+      <div ref="auditoriaDetalleRef" class="lg:col-span-8 xl:col-span-9 flex flex-col max-h-[72vh] lg:max-h-none lg:h-full rounded-2xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
         <div class="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-4">
           <!-- Progreso de escaneo dentro del recuadro derecho -->
           <div
@@ -2411,10 +2411,10 @@ onBeforeUnmount(() => {
                 <span>Tarjetas detectadas por get_registros_kontrol_nuevos.php</span>
                 <span class="text-slate-400">Presiona Analizar para cruzar con Frente y Partida</span>
               </div>
-              <div class="overflow-x-auto">
+              <div class="overflow-x-auto max-h-[280px] lg:max-h-[440px] overflow-y-auto">
                 <table class="w-full border-collapse text-xs">
-                  <thead>
-                    <tr class="bg-slate-100/80 text-[10px] font-bold uppercase text-slate-600 border-b border-slate-200">
+                  <thead class="sticky top-0 z-10 bg-slate-100">
+                    <tr class="text-[10px] font-bold uppercase text-slate-600 border-b border-slate-200">
                       <th class="px-3 py-2 text-left w-12">#</th>
                       <th class="px-3 py-2 text-left">IdRegistroKontrol</th>
                       <th class="px-3 py-2 text-left">IdTarjeta</th>
