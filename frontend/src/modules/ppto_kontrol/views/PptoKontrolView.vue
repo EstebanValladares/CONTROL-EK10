@@ -174,7 +174,7 @@ function fmtTiempo(seg: number | undefined | null): string {
 const detalleGuardado = ref<DetalleGuardado | null>(null)
 const loadingDetalle = ref(false)
 const filtroDetalle = ref('')
-const filtroTipoHistorial = ref<'todos' | number>(1)
+const filtroTipoHistorial = ref<'todos' | number>('todos')
 const tabDetalleHistorial = ref<'tarjetas' | 'negativos' | 'corregidos'>('negativos')
 
 function esInsumoTipo1(clave?: string | null, esTipo1?: boolean): boolean {
@@ -419,6 +419,22 @@ async function cargarSerie(clave: string) {
   } catch {
     serie.value = []
   }
+}
+
+const semanaTieneRegistros = computed(() => semanaDias.value.some((d) => d.data !== null))
+
+function irAUltimoRegistroSemana() {
+  const ultima = serieInvertida.value[0]?.fecha || detalleGuardado.value?.fecha
+  if (!ultima) return
+  const hoyD = parseIsoLocal(hoyStr)
+  const ultD = parseIsoLocal(ultima)
+  const dowHoy = (hoyD.getDay() + 6) % 7
+  const dowUlt = (ultD.getDay() + 6) % 7
+  hoyD.setDate(hoyD.getDate() - dowHoy)
+  ultD.setDate(ultD.getDate() - dowUlt)
+  const diffWeeks = Math.round((ultD.getTime() - hoyD.getTime()) / (7 * 24 * 60 * 60 * 1000))
+  semanaOffset.value = Math.min(0, diffWeeks)
+  diaSeleccionado.value = ultima
 }
 
 function seleccionarObra(clave: string) {
@@ -1421,7 +1437,7 @@ onBeforeUnmount(() => {
               :class="tabDetalleHistorial === 'tarjetas' ? 'bg-amber-50 border-amber-300 ring-2 ring-amber-200/70' : 'bg-amber-50/70 border-amber-100 hover:bg-amber-50'"
               @click="tabDetalleHistorial = 'tarjetas'"
             >
-              <p class="text-lg font-bold text-amber-600 tabular-nums">{{ detalleGuardado.detalle.length }}</p>
+              <p class="text-lg font-bold text-amber-600 tabular-nums">{{ (modoGrafica === 'semana' && !semanaTieneRegistros) ? 0 : detalleGuardado.detalle.length }}</p>
               <p class="text-[10px] font-semibold text-amber-700/80 uppercase">Tarjetas</p>
             </button>
             <button
@@ -1430,7 +1446,7 @@ onBeforeUnmount(() => {
               :class="tabDetalleHistorial === 'negativos' ? 'bg-rose-50 border-rose-300 ring-2 ring-rose-200/70' : 'bg-rose-50/50 border-rose-100 hover:bg-rose-50'"
               @click="tabDetalleHistorial = 'negativos'"
             >
-              <p class="text-lg font-bold text-rose-700 tabular-nums">{{ detalleGuardado.total_suministros_negativos }}</p>
+              <p class="text-lg font-bold text-rose-700 tabular-nums">{{ (modoGrafica === 'semana' && !semanaTieneRegistros) ? 0 : detalleGuardado.total_suministros_negativos }}</p>
               <p class="text-[10px] font-semibold text-rose-700/80 uppercase">Negativos</p>
             </button>
             <button
@@ -1439,39 +1455,38 @@ onBeforeUnmount(() => {
               :class="tabDetalleHistorial === 'corregidos' ? 'bg-emerald-50 border-emerald-300 ring-2 ring-emerald-200/70' : 'bg-emerald-50/50 border-emerald-100 hover:bg-emerald-50'"
               @click="tabDetalleHistorial = 'corregidos'"
             >
-              <p class="text-lg font-bold text-emerald-700 tabular-nums">{{ detalleGuardado.corregidos?.length ?? detalleGuardado.total_corregidos ?? 0 }}</p>
+              <p class="text-lg font-bold text-emerald-700 tabular-nums">{{ (modoGrafica === 'semana' && !semanaTieneRegistros) ? 0 : (detalleGuardado.corregidos?.length ?? detalleGuardado.total_corregidos ?? 0) }}</p>
               <p class="text-[10px] font-semibold text-emerald-700/80 uppercase">Corregidos</p>
             </button>
           </div>
 
-          <div class="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
-            <div class="relative flex-1">
-              <Search :size="13" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-              <input
-                v-model="filtroDetalle"
-                type="text"
-                placeholder="Filtrar tarjeta o insumo..."
-                class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 focus:bg-white"
-              />
-            </div>
-
-            <select
-              v-if="tabDetalleHistorial === 'negativos'"
-              v-model="filtroTipoHistorial"
-              aria-label="Filtrar por tipo de insumo"
-              class="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-[11px] font-semibold focus:outline-none focus:ring-2 focus:ring-slate-300 focus:bg-white cursor-pointer shrink-0"
+          <div v-if="modoGrafica === 'semana' && !semanaTieneRegistros" class="flex-1 flex flex-col items-center justify-center text-center py-10 space-y-2.5">
+            <History :size="26" class="text-slate-300" />
+            <p class="text-sm font-semibold text-slate-700">
+              Sin movimientos en esta semana ({{ rangoSemanaTexto }})
+            </p>
+            <p class="text-xs text-slate-400 max-w-sm">
+              Usa las flechas de <strong>Evolución semanal</strong> para navegar a otra semana o cambia a 30/90 días.
+            </p>
+            <button
+              v-if="serieInvertida.length > 0 || detalleGuardado.fecha"
+              type="button"
+              class="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition cursor-pointer"
+              @click="irAUltimoRegistroSemana"
             >
-              <option
-                v-for="tp in conteoHistorialTipos.tipos"
-                :key="tp.tipo"
-                :value="tp.tipo"
-              >
-                Tipo {{ tp.tipo }} ({{ tp.count }})
-              </option>
-              <option value="todos">
-                Todos ({{ conteoHistorialTipos.todos }})
-              </option>
-            </select>
+              <span>Ir al último registro ({{ fmtDia(serieInvertida[0]?.fecha || detalleGuardado.fecha) }})</span>
+            </button>
+          </div>
+
+          <template v-else>
+          <div class="relative shrink-0">
+            <Search :size="13" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <input
+              v-model="filtroDetalle"
+              type="text"
+              placeholder="Filtrar tarjeta o insumo..."
+              class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 focus:bg-white"
+            />
           </div>
 
           <div v-if="tabDetalleHistorial === 'tarjetas'" class="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
@@ -1612,6 +1627,7 @@ onBeforeUnmount(() => {
                 </div>
               </div>
             </div>
+          </template>
           </template>
         </template>
       </section>
