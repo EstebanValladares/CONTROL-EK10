@@ -58,6 +58,7 @@ const loadingNovedades = ref(false)
 const errorNovedades = ref('')
 const obraAuditoriaClave = ref<string>('')
 const busquedaObraNovedad = ref('')
+const auditoriaDetalleRef = ref<HTMLElement | null>(null)
 const loadingScan = ref(false)
 const scanProgress = ref(0)
 const scanMessage = ref('')
@@ -1084,6 +1085,11 @@ function seleccionarObraEnAuditoria(o: CarteraItem) {
     detalleGuardado.value = null
     filtroDetalle.value = ''
   }
+  if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+    window.setTimeout(() => {
+      auditoriaDetalleRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 60)
+  }
 }
 
 function analizarObraSeleccionada() {
@@ -1125,7 +1131,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="w-full overflow-x-clip px-3 sm:px-4 lg:px-5 py-3 sm:py-5 space-y-4">
+  <div class="w-full overflow-x-clip px-3 sm:px-4 lg:px-5 pt-3 sm:pt-5 pb-24 lg:pb-5 space-y-4">
     <!-- Selector de vista: Auditoría / Historial / Programar -->
     <div class="mx-auto max-w-[96rem] flex flex-wrap items-center justify-between gap-2.5">
       <div class="w-full sm:w-auto grid grid-cols-3 sm:inline-flex items-center p-1 rounded-2xl bg-slate-100 border border-slate-200/80 shadow-xs">
@@ -2042,7 +2048,7 @@ onBeforeUnmount(() => {
     <!-- Layout de 2 recuadros: OBRAS (izquierda con scroll) + Detalle de tarjetas (derecha con scroll) -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:h-[calc(100vh-250px)] lg:min-h-[520px]">
       <!-- Recuadro izquierdo: OBRAS -->
-      <aside class="lg:col-span-4 xl:col-span-3 flex flex-col max-h-[380px] lg:max-h-none lg:h-full rounded-2xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
+      <aside class="lg:col-span-4 xl:col-span-3 flex flex-col max-h-[280px] sm:max-h-[340px] lg:max-h-none lg:h-full rounded-2xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
         <div class="px-3.5 py-3 border-b border-slate-100 bg-slate-50/70 space-y-2.5 shrink-0">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
@@ -2146,7 +2152,7 @@ onBeforeUnmount(() => {
       </aside>
 
       <!-- Recuadro derecho: Información de tarjetas estilo KB5 / Reporte de Insumos -->
-      <div class="lg:col-span-8 xl:col-span-9 flex flex-col min-h-[420px] lg:h-full rounded-2xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
+      <div ref="auditoriaDetalleRef" class="lg:col-span-8 xl:col-span-9 flex flex-col min-h-[360px] lg:h-full rounded-2xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
         <div class="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-4">
           <!-- Progreso de escaneo dentro del recuadro derecho -->
           <div
@@ -2318,7 +2324,7 @@ onBeforeUnmount(() => {
                       <span class="font-mono text-[11px] font-medium text-sky-700 tabular-nums shrink-0 w-[4.75rem]">{{ n.clave || '—' }}</span>
                       <span class="text-[11px] text-slate-600 leading-snug min-w-0 flex-1">{{ n.nombre || 'Sin nombre' }}</span>
                       <span class="px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0" :class="esInsumoTipo1(n.clave) ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80' : 'bg-slate-100 text-slate-500 border border-slate-200/70'">
-                        Tipo {{ tipoInsumoPorClave(n.clave) || '?' }}
+                        Tipo {{ tipoInsumoDigito(n.clave) || '?' }}
                       </span>
                     </div>
                   </div>
