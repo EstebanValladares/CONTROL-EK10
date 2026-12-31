@@ -219,6 +219,46 @@ class Ek10Api {
     return 'Explosión completada (${data['clave'] ?? claveObra}) en ${data['duracion_segundos'] ?? 0}s';
   }
 
+  Future<List<Map<String, dynamic>>> fetchObrasKontrol() async {
+    final data = await _requestJson('GET', '/ppto-kontrol/obras');
+    final list = data['obras'] as List<dynamic>? ?? [];
+    return list.cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> fetchNovedadesKontrol({
+    String? desde,
+    String? hasta,
+  }) async {
+    final qp = <String, String>{};
+    if (desde != null && desde.isNotEmpty) qp['desde'] = desde;
+    if (hasta != null && hasta.isNotEmpty) qp['hasta'] = hasta;
+    final qs = qp.isEmpty ? '' : '?${Uri(queryParameters: qp).query}';
+    return _requestJson('GET', '/ppto-kontrol/novedades$qs');
+  }
+
+  Future<Map<String, dynamic>> iniciarEscaneoPptoKontrol(
+    String claveObra, {
+    String? desde,
+    String? hasta,
+  }) async {
+    final qp = <String, String>{
+      'clave_obra': claveObra.trim(),
+      'incremental': 'true',
+    };
+    if (desde != null && desde.isNotEmpty) qp['desde'] = desde;
+    if (hasta != null && hasta.isNotEmpty) qp['hasta'] = hasta;
+    final qs = Uri(queryParameters: qp).query;
+    return _requestJson('POST', '/ppto-kontrol/escanear/iniciar?$qs');
+  }
+
+  Future<Map<String, dynamic>> consultarEstadoEscaneo(String jobId) async {
+    return _requestJson('GET', '/ppto-kontrol/escanear/estado/${Uri.encodeComponent(jobId)}');
+  }
+
+  Future<void> abortarEscaneo() async {
+    await _requestJson('POST', '/ppto-kontrol/telemetria/abortar');
+  }
+
   Future<Map<String, dynamic>> fetchProgramacion() async {
     return _requestJson('GET', '/ppto-kontrol/programacion');
   }

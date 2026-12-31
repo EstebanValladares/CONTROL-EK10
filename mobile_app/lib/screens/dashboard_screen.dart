@@ -53,6 +53,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   // Auditoría & Programar
   final _obraCtrl = TextEditingController(text: 'KB2');
+  bool _loadingNovedades = false;
+  List<Map<String, dynamic>> _novedadesObras = [];
+  Map<String, dynamic>? _novedadSel;
+  bool _scanning = false;
+  int _scanProgress = 0;
+  String _scanMsg = '';
+  String _scanError = '';
+  Map<String, dynamic>? _scanRes;
+  Timer? _scanPollTimer;
   Map<String, dynamic>? _programacion;
   bool _loadingProg = false;
   bool _consolaAbierta = false;
@@ -80,8 +89,124 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _actualizarNotificacionBarra(s);
     });
     _cargarCartera();
+    _cargarNovedades();
     _cargarProgramacion();
     _cargarCalendarioMonitor();
+  }
+
+  Future<void> _cargarNovedades() async {
+    setState(() => _loadingNovedades = true);
+    try {
+      final obrasFut = widget.api.fetchObrasKontrol().catchError((_) => <Map<String, dynamic>>[]);
+      final novFut = widget.api.fetchNovedadesKontrol(desde: '2026-12-24');
+      final obrasList = await obrasFut;
+      final nov = await novFut;
+      final mapaObras = <int, Map<String, dynamic>>{};
+      for (final o in obrasList) {
+        final oid = (o['id_obra'] as num?)?.toInt();
+        if (oid != null) mapaObras[oid] = o;
+      }
+      final regs = (nov['registros'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+      final grupos = <int, Map<String, dynamic>>{};
+      for (final r in regs) {
+        final oid = (r['IdObra'] as num).toInt();
+        final g = grupos.putIfAbsent(oid, () {
+          final info = mapaObras[oid];
+          return {
+            'id_obra': oid,
+            'clave': (info?['clave'] ?? 'ID $oid').toString(),
+            'nombre': (info?['nombre'] ?? 'Obra en catálogo EK10').toString(),
+            'registros': <Map<String, dynamic>>[],
+            'tarjetas': <int>{},
+          };
+        });
+        (g['registros'] as List<Map<String, dynamic>>).add(r);
+        (g['tarjetas'] as Set<int>).add((r['IdTarjeta'] as num).toInt());
+      }
+      final lista = grupos.values.toList()
+        ..sort((a, b) => (b['registros'] as List).length.compareTo((a['registros'] as List).length));
+      if (!mounted) return;
+      setState(() => _novedadesObras = lista);
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loadingNovedades = false);
+    }
+  }
+
+  Future<void> _iniciarEscaneo() async {
+    final clave = _obraCtrl.text.trim();
+    if (clave.isEmpty) {
+      setState(() => _scanError = 'Ingresa o selecciona una obra.');
+      return;
+    }
+    _scanPollTimer?.cancel();
+    setState(() {
+      _scanning = true;
+      _scanProgress = 5;
+      _scanMsg = 'Iniciando escaneo incremental de ${clave.toUpperCase()}...';
+      _scanError = '';
+      _scanRes = null;
+    });
+    try {
+      final start = await widget.api.iniciarEscaneoPptoKontrol(clave, desde: '2026-12-24');
+      final jobId = (start['job_id'] ?? '').toString();
+      if (jobId.isEmpty) throw Exception('No se recibió job_id.');
+      _scanPollTimer = Timer.periodic(const Duration(milliseconds: 1400), (t) async {
+        if (!mounted || !_scanning) {
+          t.cancel();
+          return;
+        }
+        try {
+          final st = await widget.api.consultarEstadoEscaneo(jobId);
+          if (!mounted) return;
+          setState(() {
+            _scanProgress = (st['progress'] as num?)?.toInt() ?? _scanProgress;
+            _scanMsg = (st['message'] ?? _scanMsg).toString();
+          });
+          if (st['status'] == 'done') {
+            t.cancel();
+            setState(() {
+              _scanning = false;
+              _scanProgress = 100;
+              _scanRes = st['result'] as Map<String, dynamic>?;
+            });
+            _cargarCartera();
+          } else if (st['status'] == 'error') {
+            t.cancel();
+            setState(() {
+              _scanning = false;
+              _scanError = (st['error'] ?? st['message'] ?? 'Error al escanear.').toString();
+            });
+          }
+        } catch (e) {
+          t.cancel();
+          if (mounted) {
+            setState(() {
+              _scanning = false;
+              _scanError = e.toString().replaceFirst('Exception: ', '');
+            });
+          }
+        }
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _scanning = false;
+          _scanError = e.toString().replaceFirst('Exception: ', '');
+        });
+      }
+    }
+  }
+
+  Future<void> _detenerEscaneo() async {
+    _scanPollTimer?.cancel();
+    setState(() {
+      _scanning = false;
+      _scanMsg = 'Escaneo detenido.';
+    });
+    try {
+      await widget.api.abortarEscaneo();
+    } catch (_) {}
   }
 
   Future<void> _cargarCalendarioMonitor() async {
@@ -148,6 +273,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void dispose() {
     _clockTimer?.cancel();
+    _scanPollTimer?.cancel();
     _sub?.cancel();
     _obraCtrl.dispose();
     super.dispose();
@@ -1204,7 +1330,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildEscaneoSubTab(TelemetrySnapshot? snap) {
-    final bloqueado = snap?.moduloPausado ?? true;
+    final bloqueado = snap?.moduloPausado ?? false;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -1269,67 +1395,186 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-              ElevatedButton.icon(
-                onPressed: bloqueado ? null : () {},
-                icon: const Icon(Icons.refresh_rounded, size: 17),
-                label: const Text('Escanear obra', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0F172A),
-                  foregroundColor: Colors.white,
-                  disabledBackgroundColor: const Color(0xFF94A3B8),
-                  disabledForegroundColor: Colors.white,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              if (!_scanning)
+                ElevatedButton.icon(
+                  onPressed: bloqueado ? null : _iniciarEscaneo,
+                  icon: const Icon(Icons.refresh_rounded, size: 17),
+                  label: const Text('Escanear obra', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0F172A),
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor: const Color(0xFF94A3B8),
+                    disabledForegroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                )
+              else
+                ElevatedButton.icon(
+                  onPressed: _detenerEscaneo,
+                  icon: const Icon(Icons.stop_circle_outlined, size: 17),
+                  label: Text('Detener ($_scanProgress%)', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFE11D48),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              ElevatedButton.icon(
-                onPressed: bloqueado ? null : () {},
-                icon: const Icon(Icons.auto_awesome_outlined, size: 17),
-                label: const Text('Limpiar Tipo 1', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF10B981),
-                  foregroundColor: Colors.white,
-                  disabledBackgroundColor: const Color(0xFF86D4B8),
-                  disabledForegroundColor: Colors.white,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-              ),
             ],
           ),
         ),
-        const SizedBox(height: 14),
-
-        // Tarjeta vacía punteada igual a la web móvil
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: const Color(0xFFE2E8F0)),
+        if (_scanning) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: _cardDeco(),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(_scanMsg, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155))),
+                const SizedBox(height: 8),
+                LinearProgressIndicator(value: (_scanProgress.clamp(5, 100)) / 100.0, minHeight: 6),
+              ],
+            ),
           ),
-          child: const Column(
+        ],
+        if (_scanError.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF1F2),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFFECDD3)),
+            ),
+            child: Text(_scanError, style: const TextStyle(color: Color(0xFFBE123C), fontSize: 12)),
+          ),
+        ],
+        if (_scanRes != null) ...[
+          const SizedBox(height: 12),
+          _buildScanResultMobile(_scanRes!),
+        ],
+        const SizedBox(height: 14),
+        // Lista compacta de obras con movimiento en la API
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: _cardDeco(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(Icons.layers_outlined, size: 30, color: Color(0xFFCBD5E1)),
-              SizedBox(height: 10),
-              Text(
-                'Selecciona o escribe una obra vigente para auditar su Presupuesto Kontrol',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Color(0xFF0F172A), fontSize: 13, fontWeight: FontWeight.w700),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'OBRAS API (${_novedadesObras.length})',
+                    style: const TextStyle(color: Color(0xFF0F172A), fontSize: 13, fontWeight: FontWeight.w800),
+                  ),
+                  TextButton.icon(
+                    onPressed: _loadingNovedades ? null : _cargarNovedades,
+                    icon: _loadingNovedades
+                        ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.refresh_rounded, size: 15),
+                    label: const Text('Actualizar', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
               ),
-              SizedBox(height: 6),
-              Text(
-                'Analiza en segundos todas las tarjetas del árbol WBS, identifica contratos fraccionados y señala saldos negativos Tipo 1.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5, height: 1.4),
+              const SizedBox(height: 6),
+              SizedBox(
+                height: 240,
+                child: _novedadesObras.isEmpty
+                    ? Center(
+                        child: Text(
+                          _loadingNovedades ? 'Consultando API...' : 'Sin obras recientes.',
+                          style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                        ),
+                      )
+                    : ListView.separated(
+                        itemCount: _novedadesObras.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                        itemBuilder: (_, i) {
+                          final item = _novedadesObras[i];
+                          final clave = item['clave'].toString();
+                          final nombre = item['nombre'].toString();
+                          final tarjCount = (item['tarjetas'] as Set<int>).length;
+                          final regCount = (item['registros'] as List).length;
+                          final sel = _novedadSel?['id_obra'] == item['id_obra'];
+                          return ListTile(
+                            dense: true,
+                            selected: sel,
+                            selectedTileColor: const Color(0xFFF0F9FF),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            title: Text('$clave · $nombre', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                            subtitle: Text('$tarjCount tarj. · $regCount reg. API', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                            trailing: TextButton(
+                              onPressed: bloqueado || _scanning
+                                  ? null
+                                  : () {
+                                      setState(() {
+                                        _novedadSel = item;
+                                        _obraCtrl.text = clave.startsWith('ID ') ? '${item['id_obra']}' : clave;
+                                      });
+                                      _iniciarEscaneo();
+                                    },
+                              child: const Text('Analizar', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                            ),
+                            onTap: () {
+                              setState(() {
+                                _novedadSel = item;
+                                _obraCtrl.text = clave.startsWith('ID ') ? '${item['id_obra']}' : clave;
+                              });
+                            },
+                          );
+                        },
+                      ),
               ),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildScanResultMobile(Map<String, dynamic> res) {
+    final resumen = (res['resumen'] as Map<String, dynamic>?) ?? {};
+    final obra = (res['obra'] as Map<String, dynamic>?) ?? {};
+    final tarjetas = (res['tarjetas'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+    final anomalias = tarjetas.where((t) => t['tiene_anomalia'] == true).toList();
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: _cardDeco(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '${obra['clave'] ?? ''} — ${obra['nombre'] ?? ''}',
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Auditadas: ${resumen['total_tarjetas_auditadas'] ?? tarjetas.length} · Negativos: ${resumen['total_suministros_negativos'] ?? 0} · Fracc: ${resumen['total_fraccionadas'] ?? 0}',
+            style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569), fontWeight: FontWeight.w600),
+          ),
+          if (anomalias.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            ...anomalias.take(15).map((t) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Text(
+                    '• ${t['codigo'] ?? ''} ${t['nombre'] ?? ''} (${t['total_suministros_negativos'] ?? 0} neg.)',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11.5, color: Color(0xFFBE123C)),
+                  ),
+                )),
+          ] else
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('Sin negativos en las tarjetas consultadas.', style: TextStyle(fontSize: 12, color: Color(0xFF059669), fontWeight: FontWeight.w600)),
+            ),
+        ],
+      ),
     );
   }
 
