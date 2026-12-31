@@ -56,7 +56,6 @@ const fechaHasta = ref('')
 const novedades = ref<NovedadesKontrolResponse | null>(null)
 const loadingNovedades = ref(false)
 const errorNovedades = ref('')
-const obraSeleccionadaId = ref<number | null>(null)
 const obraAuditoriaClave = ref<string>('')
 const busquedaObraNovedad = ref('')
 const loadingScan = ref(false)
@@ -814,12 +813,6 @@ async function generarExplosionDesdeHistorial() {
   }
 }
 
-function auditarObraDesdeHistorial(clave: string) {
-  claveInput.value = clave
-  tabActiva.value = 'auditoria'
-  void ejecutarEscaneo()
-}
-
 function cerrarModalLimpiar() {
   if (limpiandoTodo.value) return
   modalLimpiarAbierto.value = false
@@ -1044,22 +1037,6 @@ const novedadesAgrupadasPorObra = computed(() => {
     .sort((a, b) => b.total_registros - a.total_registros || a.clave.localeCompare(b.clave))
 })
 
-const novedadesFiltradas = computed(() => {
-  const q = busquedaObraNovedad.value.trim().toLowerCase()
-  if (!q) return novedadesAgrupadasPorObra.value
-  return novedadesAgrupadasPorObra.value.filter(
-    (o) =>
-      o.clave.toLowerCase().includes(q) ||
-      o.nombre.toLowerCase().includes(q) ||
-      String(o.id_obra).includes(q),
-  )
-})
-
-const obraNovedadSeleccionada = computed(() => {
-  if (obraSeleccionadaId.value === null) return null
-  return novedadesAgrupadasPorObra.value.find((o) => o.id_obra === obraSeleccionadaId.value) ?? null
-})
-
 async function cargarNovedades() {
   loadingNovedades.value = true
   errorNovedades.value = ''
@@ -1097,7 +1074,6 @@ const apiClavesSet = computed(() => {
 function seleccionarObraEnAuditoria(o: CarteraItem) {
   obraAuditoriaClave.value = o.clave
   claveInput.value = o.clave
-  obraSeleccionadaId.value = o.id_obra_api ?? null
   if (!loadingScan.value) {
     resultado.value = null
   }
